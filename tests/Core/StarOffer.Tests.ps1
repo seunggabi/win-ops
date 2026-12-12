@@ -43,7 +43,8 @@ Describe "Install Script - Invoke-WinOpsStarOffer" {
         $script:CheckExit = 1
         $script:CheckOutput = 'gh: Not Found (HTTP 404)'
         $script:PutExit = 0
-        $script:Marker = Join-Path $TestDrive "win-ops\star-offered"
+        # TestDrive is shared by all tests in the Describe, so each test needs its own marker
+        $script:Marker = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N'))\win-ops\star-offered"
 
         Mock Test-WinOpsInteractiveSession { $true }
         Mock Read-Host { 'y' }
