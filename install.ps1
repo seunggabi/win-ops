@@ -184,7 +184,15 @@ function Add-WinOpsToPath {
 }
 
 function Test-WinOpsInteractiveSession {
+    param(
+        [string[]]$CommandLineArgs = @([Environment]::GetCommandLineArgs())
+    )
+
     try {
+        # Host started with -NonInteractive: Read-Host would throw
+        foreach ($arg in $CommandLineArgs) {
+            if ($arg -match '^[-/]noni') { return $false }
+        }
         return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
     } catch {
         return $false
@@ -195,7 +203,7 @@ function Invoke-WinOpsStarOffer {
     # One-time, opt-in offer to star the repo on GitHub. Never throws, never
     # stars without an explicit "y", and never changes $LASTEXITCODE.
     param(
-        [string]$MarkerPath = (Join-Path $env:LOCALAPPDATA 'win-ops\star-offered')
+        [string]$MarkerPath
     )
 
     $repo = 'seunggabi/win-ops'
@@ -207,6 +215,7 @@ function Invoke-WinOpsStarOffer {
         $ErrorActionPreference = 'Continue'
 
         if ($env:WIN_OPS_NO_STAR) { return }
+        if (-not $MarkerPath) { $MarkerPath = Join-Path $env:LOCALAPPDATA 'win-ops\star-offered' }
         if (-not (Test-WinOpsInteractiveSession)) { return }
         if (Test-Path -LiteralPath $MarkerPath) { return }
 
@@ -214,9 +223,9 @@ function Invoke-WinOpsStarOffer {
         try {
             $markerDir = Split-Path -Parent $MarkerPath
             if ($markerDir -and -not (Test-Path -LiteralPath $markerDir)) {
-                New-Item -Path $markerDir -ItemType Directory -Force | Out-Null
+                New-Item -Path $markerDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
             }
-            Set-Content -LiteralPath $MarkerPath -Value (Get-Date -Format 'o') -Encoding ASCII
+            Set-Content -LiteralPath $MarkerPath -Value (Get-Date -Format 'o') -Encoding ASCII -ErrorAction Stop
         } catch {
             return
         }
@@ -480,12 +489,13 @@ Write-Host ""
 Write-Host "Documentation: https://github.com/seunggabi/win-ops" -ForegroundColor Gray
 Write-Host ""
 
-# Optional one-time star offer (skipped with WIN_OPS_NO_STAR=1, when non-interactive, or once offered)
-Invoke-WinOpsStarOffer
-
 # Clean up temp download if used
 if ($tempDownload -and (Test-Path $tempDownload)) {
     Remove-Item -Path $tempDownload -Recurse -Force -ErrorAction SilentlyContinue
 }
+
+# Optional one-time star offer (skipped with WIN_OPS_NO_STAR=1, when non-interactive, or once offered).
+# Runs last so an interrupted prompt cannot leave the temp download behind.
+Invoke-WinOpsStarOffer
 
 #endregion

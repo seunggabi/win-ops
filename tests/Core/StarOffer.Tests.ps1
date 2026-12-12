@@ -1,6 +1,10 @@
 #Requires -Modules Pester
 
 BeforeAll {
+    # Load and run under the settings install.ps1 itself uses
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+
     # install.ps1 runs the installer when executed, so load only its function definitions
     $installScript = Join-Path $PSScriptRoot "..\..\install.ps1"
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($installScript, [ref]$null, [ref]$null)
@@ -14,30 +18,38 @@ BeforeAll {
     }
 
     $script:OriginalNoStar = $env:WIN_OPS_NO_STAR
-    $script:GhCalls = [System.Collections.Generic.List[string]]::new()
-    $script:CheckExit = 0
-    $script:CheckOutput = ''
-    $script:PutExit = 0
-
-    # Stand-in for the gh CLI; the real one is never invoked
-    function gh {
-        $script:GhCalls.Add(($args -join ' '))
-        if ($args -contains 'PUT') {
-            $global:LASTEXITCODE = $script:PutExit
-            return
-        }
-        $global:LASTEXITCODE = $script:CheckExit
-        if ($script:CheckOutput) { $script:CheckOutput }
-    }
 }
 
 AfterAll {
     $env:WIN_OPS_NO_STAR = $script:OriginalNoStar
-    Remove-Item Function:\gh -ErrorAction SilentlyContinue
 }
 
 Describe "Install Script - Invoke-WinOpsStarOffer" {
+    BeforeAll {
+        $script:GhCalls = [System.Collections.Generic.List[string]]::new()
+        $script:CheckExit = 0
+        $script:CheckOutput = ''
+        $script:PutExit = 0
+
+        # Stand-in for the gh CLI; the real one is never invoked
+        function gh {
+            $script:GhCalls.Add(($args -join ' '))
+            if ($args -contains 'PUT') {
+                $global:LASTEXITCODE = $script:PutExit
+                return
+            }
+            $global:LASTEXITCODE = $script:CheckExit
+            if ($script:CheckOutput) { $script:CheckOutput }
+        }
+    }
+
+    AfterAll {
+        Remove-Item Function:\gh -ErrorAction SilentlyContinue
+    }
+
     BeforeEach {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
         $env:WIN_OPS_NO_STAR = $null
         $script:GhCalls.Clear()
         $script:CheckExit = 1
@@ -178,5 +190,106 @@ Describe "Install Script - Invoke-WinOpsStarOffer" {
         Invoke-WinOpsStarOffer -MarkerPath $script:Marker
 
         $global:LASTEXITCODE | Should -Be 7
+    }
+
+    It "Does nothing, calls no gh and asks nothing when the marker cannot be written" {
+        $blocker = Join-Path $TestDrive 'not-a-directory'
+        Set-Content -LiteralPath $blocker -Value 'x'
+        $unwritable = Join-Path $blocker 'win-ops\star-offered'
+
+        { Invoke-WinOpsStarOffer -MarkerPath $unwritable } | Should -Not -Throw
+
+        $script:GhCalls.Count | Should -Be 0
+        Should -Invoke Read-Host -Times 0 -Exactly
+        Should -Invoke Write-Host -Times 0 -Exactly
+    }
+
+    It "Does not throw when LOCALAPPDATA is unset and no marker path is given" {
+        $saved = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $null
+            { Invoke-WinOpsStarOffer } | Should -Not -Throw
+        } finally {
+            $env:LOCALAPPDATA = $saved
+        }
+        $script:GhCalls.Count | Should -Be 0
+    }
+}
+
+Describe "Install Script - Invoke-WinOpsStarOffer with a real native gh" -Skip:($env:OS -ne 'Windows_NT') {
+    # A gh.cmd shim first on PATH writes to stderr and sets a real exit code, so the
+    # script's `2>&1` capture runs against genuine native stderr. The shim never talks to GitHub.
+    BeforeAll {
+        $script:OriginalPath = $env:PATH
+        $script:ShimDir = Join-Path $TestDrive 'shim'
+        New-Item -Path $script:ShimDir -ItemType Directory -Force | Out-Null
+        $shim = @(
+            '@echo off'
+            '>>"%WINOPS_TEST_GH_LOG%" echo %*'
+            'echo %* | findstr /C:"PUT" >nul'
+            'if not errorlevel 1 exit /b 0'
+            '>&2 echo %WINOPS_TEST_GH_ERR%'
+            'exit /b %WINOPS_TEST_GH_EXIT%'
+        )
+        Set-Content -LiteralPath (Join-Path $script:ShimDir 'gh.cmd') -Value $shim -Encoding ASCII
+        $env:PATH = "$script:ShimDir;$script:OriginalPath"
+        $script:ShimLog = Join-Path $TestDrive 'gh-calls.log'
+    }
+
+    AfterAll {
+        $env:PATH = $script:OriginalPath
+        foreach ($name in 'WINOPS_TEST_GH_LOG', 'WINOPS_TEST_GH_ERR', 'WINOPS_TEST_GH_EXIT') {
+            Remove-Item "Env:\$name" -ErrorAction SilentlyContinue
+        }
+    }
+
+    BeforeEach {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        $env:WIN_OPS_NO_STAR = $null
+        if (Test-Path $script:ShimLog) { Remove-Item $script:ShimLog -Force }
+        $env:WINOPS_TEST_GH_LOG = $script:ShimLog
+        $script:Marker = Join-Path $TestDrive "$([guid]::NewGuid().ToString('N'))\win-ops\star-offered"
+
+        Mock Test-WinOpsInteractiveSession { $true }
+        Mock Read-Host { 'y' }
+        Mock Write-Host { }
+    }
+
+    It "Recognizes a 404 on stderr as not starred and stars once on y" {
+        $env:WINOPS_TEST_GH_EXIT = '1'
+        $env:WINOPS_TEST_GH_ERR = 'gh: Not Found (HTTP 404)'
+
+        { Invoke-WinOpsStarOffer -MarkerPath $script:Marker } | Should -Not -Throw
+
+        Should -Invoke Read-Host -Times 1 -Exactly
+        $calls = @(Get-Content -LiteralPath $script:ShimLog)
+        $calls.Count | Should -Be 2
+        @($calls | Where-Object { $_ -match '-X PUT' }).Count | Should -Be 1
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -match 'Thank you' }
+    }
+
+    It "Treats a non-404 stderr failure as no offer and prints the link" {
+        $env:WINOPS_TEST_GH_EXIT = '4'
+        $env:WINOPS_TEST_GH_ERR = 'gh: To use GitHub CLI, run: gh auth login'
+
+        { Invoke-WinOpsStarOffer -MarkerPath $script:Marker } | Should -Not -Throw
+
+        Should -Invoke Read-Host -Times 0 -Exactly
+        $calls = @(Get-Content -LiteralPath $script:ShimLog)
+        $calls.Count | Should -Be 1
+        @($calls | Where-Object { $_ -match '-X PUT' }).Count | Should -Be 0
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { $Object -match 'https://github.com/seunggabi/win-ops' }
+        Test-Path $script:Marker | Should -BeTrue
+    }
+}
+
+Describe "Install Script - Test-WinOpsInteractiveSession" {
+    It "Returns false when the host was started with <Arg>" -ForEach @(
+        @{ Arg = '-NonInteractive' }
+        @{ Arg = '-noninteractive' }
+        @{ Arg = '-NonI' }
+    ) {
+        Test-WinOpsInteractiveSession -CommandLineArgs @('pwsh.exe', '-NoLogo', $Arg) | Should -BeFalse
     }
 }
