@@ -76,6 +76,8 @@ $env:PATH += ";$env:LOCALAPPDATA\win-ops\bin"
 .\install.ps1 -InstallPath "D:\tools\win-ops"
 ```
 
+At the end of an interactive install, the script may ask once whether you want to star this repository on GitHub (requires the `gh` CLI, signed in). Only an explicit `y` stars it, and the question is never asked again after the first time. If you have already starred the repo, you are not asked. Set `WIN_OPS_NO_STAR=1` to turn the offer off.
+
 ## Quick Start
 
 ```powershell

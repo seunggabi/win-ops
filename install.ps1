@@ -183,6 +183,81 @@ function Add-WinOpsToPath {
     }
 }
 
+function Test-WinOpsInteractiveSession {
+    try {
+        return ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected)
+    } catch {
+        return $false
+    }
+}
+
+function Invoke-WinOpsStarOffer {
+    # One-time, opt-in offer to star the repo on GitHub. Never throws, never
+    # stars without an explicit "y", and never changes $LASTEXITCODE.
+    param(
+        [string]$MarkerPath = (Join-Path $env:LOCALAPPDATA 'win-ops\star-offered')
+    )
+
+    $repo = 'seunggabi/win-ops'
+    $repoUrl = "https://github.com/$repo"
+    $savedExitCode = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+
+    try {
+        # Native stderr + 'Stop' can raise NativeCommandError in Windows PowerShell 5.1
+        $ErrorActionPreference = 'Continue'
+
+        if ($env:WIN_OPS_NO_STAR) { return }
+        if (-not (Test-WinOpsInteractiveSession)) { return }
+        if (Test-Path -LiteralPath $MarkerPath) { return }
+
+        # Record the offer first so re-running the installer never asks twice
+        try {
+            $markerDir = Split-Path -Parent $MarkerPath
+            if ($markerDir -and -not (Test-Path -LiteralPath $markerDir)) {
+                New-Item -Path $markerDir -ItemType Directory -Force | Out-Null
+            }
+            Set-Content -LiteralPath $MarkerPath -Value (Get-Date -Format 'o') -Encoding ASCII
+        } catch {
+            return
+        }
+
+        $linkLine = "If win-ops is useful to you, a GitHub star helps: $repoUrl"
+
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            Write-Host $linkLine -ForegroundColor Gray
+            return
+        }
+
+        $checkOutput = & gh api --hostname github.com "user/starred/$repo" 2>&1 | Out-String
+        $checkExit = $global:LASTEXITCODE
+
+        if ($checkExit -eq 0) { return }
+        if ($checkOutput -notmatch 'HTTP 404') {
+            Write-Host $linkLine -ForegroundColor Gray
+            return
+        }
+
+        $answer = $null
+        try {
+            $answer = Read-Host "Star $repo on GitHub now? (y/N)"
+        } catch {
+            $answer = $null
+        }
+        if (-not $answer -or $answer -notmatch '^\s*y') { return }
+
+        $null = & gh api --hostname github.com -X PUT "user/starred/$repo" 2>&1 | Out-String
+        if ($global:LASTEXITCODE -eq 0) {
+            Write-Host "Thank you for the star!" -ForegroundColor Green
+        } else {
+            Write-Host $linkLine -ForegroundColor Gray
+        }
+    } catch {
+        # The offer is optional; nothing here may fail the install
+    } finally {
+        $global:LASTEXITCODE = $savedExitCode
+    }
+}
+
 #endregion
 
 #region Installation Steps
@@ -404,6 +479,9 @@ if ($AddToPath) {
 Write-Host ""
 Write-Host "Documentation: https://github.com/seunggabi/win-ops" -ForegroundColor Gray
 Write-Host ""
+
+# Optional one-time star offer (skipped with WIN_OPS_NO_STAR=1, when non-interactive, or once offered)
+Invoke-WinOpsStarOffer
 
 # Clean up temp download if used
 if ($tempDownload -and (Test-Path $tempDownload)) {
