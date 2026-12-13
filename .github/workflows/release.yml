@@ -39,6 +39,17 @@ jobs:
           echo "TAG=$tag" >> $env:GITHUB_OUTPUT
           echo "Building version: $version from event: ${{ github.event_name }}"
 
+      - name: Verify manifest version matches tag
+        shell: pwsh
+        run: |
+          $manifest = (Import-PowerShellDataFile 'win-ops.psd1').ModuleVersion
+          $expected = "${{ steps.version.outputs.VERSION }}"
+          if ($manifest -ne $expected) {
+            Write-Error "win-ops.psd1 ModuleVersion ($manifest) does not match tag version ($expected). Bump win-ops.psd1 before tagging."
+            exit 1
+          }
+          Write-Host "Manifest version $manifest matches tag"
+
       - name: Install ps2exe
         shell: pwsh
         run: |
