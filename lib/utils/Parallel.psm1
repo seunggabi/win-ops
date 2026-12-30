@@ -95,8 +95,8 @@ function Invoke-WinOpsParallelModules {
         # Validate all module files exist
         $missingModules = @()
         foreach ($module in $Modules) {
-            $modulePath = Join-Path -Path $ModulePath -ChildPath "$module.psm1"
-            if (-not (Test-Path -Path $modulePath -PathType Leaf)) {
+            $moduleFile = Join-Path -Path $ModulePath -ChildPath "$module.psm1"
+            if (-not (Test-Path -Path $moduleFile -PathType Leaf)) {
                 $missingModules += $module
             }
         }
@@ -192,8 +192,8 @@ function Invoke-WinOpsParallelModules {
         $totalStopwatch.Stop()
 
         # Collect and aggregate results
-        $allResults = $results.ToArray() | Sort-Object -Property ModuleName
-        $successCount = ($allResults | Where-Object { $_.Success }).Count
+        $allResults = @($results.ToArray() | Sort-Object -Property ModuleName)
+        $successCount = @($allResults | Where-Object { $_.Success }).Count
         $failureCount = $allResults.Count - $successCount
         $totalItemsCleaned = ($allResults | Measure-Object -Property ItemsCleaned -Sum).Sum
         $totalSpaceFreedBytes = ($allResults | Measure-Object -Property SpaceFreedBytes -Sum).Sum
