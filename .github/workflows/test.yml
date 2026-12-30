@@ -98,7 +98,7 @@ jobs:
         env:
           # Known failures, mostly outdated mocks. Lower this number as they are
           # fixed; never raise it.
-          MAX_FAILED: 131
+          MAX_FAILED: 115
         run: |
           Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -MinimumVersion 5.0.0
