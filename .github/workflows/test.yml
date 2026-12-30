@@ -32,7 +32,7 @@ jobs:
       - name: Run Tests
         shell: pwsh
         run: |
-          # Run Core module tests only (Phase 2-4 modules have 167 failing tests)
+          # Core module tests only; the module-tests job below runs the others
           .\Run-Tests.ps1 -Path ./tests/Core -CI
 
       - name: Run StarOffer tests (Windows PowerShell 5.1)
@@ -84,6 +84,36 @@ jobs:
             # The Run-Tests.ps1 script handles coverage reporting and validation
             Write-Host "Code coverage analysis completed by Pester"
           }
+
+  module-tests:
+    name: Module and Utility Tests
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run module and utility tests
+        shell: pwsh
+        env:
+          # Known failures, mostly outdated mocks. Lower this number as they are
+          # fixed; never raise it.
+          MAX_FAILED: 115
+        run: |
+          Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -MinimumVersion 5.0.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = @('./tests/Modules', './tests/Utils', './tests/unit', './tests/lib')
+          $config.Run.PassThru = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.Output.CIFormat = 'None'
+          $result = Invoke-Pester -Configuration $config
+          Write-Host "Passed: $($result.PassedCount), failed: $($result.FailedCount), allowed: $env:MAX_FAILED, failed files: $($result.FailedContainersCount)"
+          if ($result.FailedCount -gt [int]$env:MAX_FAILED) {
+            Write-Host "::error::$($result.FailedCount) module tests failed, more than the $env:MAX_FAILED known failures"
+            exit 1
+          }
+          exit 0
 
   lint:
     name: PSScriptAnalyzer
