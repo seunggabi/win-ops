@@ -35,6 +35,17 @@ jobs:
           # Run Core module tests only (Phase 2-4 modules have 167 failing tests)
           .\Run-Tests.ps1 -Path ./tests/Core -CI
 
+      - name: Run module and utility tests
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0.0
+          $config = New-PesterConfiguration
+          $config.Run.Path = @("./tests/Modules", "./tests/Utils", "./tests/unit", "./tests/lib")
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = "Detailed"
+          $config.Output.CIFormat = "None"
+          Invoke-Pester -Configuration $config
+
       - name: Run StarOffer tests (Windows PowerShell 5.1)
         shell: powershell
         run: |
