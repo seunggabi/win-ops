@@ -124,7 +124,7 @@ function Invoke-WinOpsParallelModules {
             }
 
             try {
-                Write-Progress -Activity "Parallel Cleanup" -Status "Processing: $moduleName" -Id ($moduleName.GetHashCode())
+                Write-Progress -Activity "Parallel Cleanup" -Status "Processing: $moduleName" -Id ($moduleName.GetHashCode() -band [int]::MaxValue)
 
                 # Create a runspace to execute with timeout
                 $ps = [powershell]::Create()
@@ -185,7 +185,7 @@ function Invoke-WinOpsParallelModules {
                 $result.DurationSeconds = [Math]::Round($moduleStopwatch.Elapsed.TotalSeconds, 2)
                 $resultBag.Add($result)
 
-                Write-Progress -Activity "Parallel Cleanup" -Status "Completed: $moduleName" -Id ($moduleName.GetHashCode()) -Completed
+                Write-Progress -Activity "Parallel Cleanup" -Status "Completed: $moduleName" -Id ($moduleName.GetHashCode() -band [int]::MaxValue) -Completed
             }
         }
 
