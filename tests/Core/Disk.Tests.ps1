@@ -145,7 +145,8 @@ Describe "Disk Module - Get-WinOpsDiskUsage" {
     }
 
     It "Has custom type name" {
-        $result = Get-WinOpsDiskUsage | Select-Object -First 1
+        # Not Select-Object: it puts its own type name first
+        $result = @(Get-WinOpsDiskUsage)[0]
         $result.PSObject.TypeNames[0] | Should -Be 'WinOps.DiskUsage'
     }
 
