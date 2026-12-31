@@ -96,9 +96,8 @@ jobs:
       - name: Run module and utility tests
         shell: pwsh
         env:
-          # Known failures, mostly outdated mocks. Lower this number as they are
-          # fixed; never raise it.
-          MAX_FAILED: 115
+          # Known failures. Never raise this number.
+          MAX_FAILED: 0
         run: |
           Install-Module -Name Pester -MinimumVersion 5.0.0 -Force -SkipPublisherCheck -Scope CurrentUser
           Import-Module Pester -MinimumVersion 5.0.0
@@ -111,6 +110,10 @@ jobs:
           Write-Host "Passed: $($result.PassedCount), failed: $($result.FailedCount), allowed: $env:MAX_FAILED, failed files: $($result.FailedContainersCount)"
           if ($result.FailedCount -gt [int]$env:MAX_FAILED) {
             Write-Host "::error::$($result.FailedCount) module tests failed, more than the $env:MAX_FAILED known failures"
+            exit 1
+          }
+          if ($result.FailedContainersCount -gt 0) {
+            Write-Host "::error::$($result.FailedContainersCount) test files failed as a whole"
             exit 1
           }
           exit 0
