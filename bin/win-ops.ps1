@@ -130,6 +130,30 @@ function Get-WinOpsModuleConfig {
     return $null
 }
 
+function Resolve-WinOpsModuleDryRun {
+    <#
+    .SYNOPSIS
+        Decide whether a cleanup module only previews its work
+    .DESCRIPTION
+        A module previews when --dry-run is given or when its own settings say
+        "dryRun": true. A setting never turns --dry-run off.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [bool]$DryRun,
+
+        [AllowNull()]
+        [object]$Settings
+    )
+
+    if ($DryRun) { return $true }
+    if ($null -eq $Settings) { return $false }
+
+    $property = $Settings.PSObject.Properties['dryRun']
+    return ($null -ne $property -and $property.Value -eq $true)
+}
+
 function Get-CleanupResultSummary {
     <#
     .SYNOPSIS
@@ -530,8 +554,9 @@ function Start-WinOpsCleanup {
                     if ($command) {
                         Write-Host "  $(Get-WinOpsMessage -Key 'Cleanup_Running' -Args $moduleName)" -ForegroundColor Gray
 
+                        $moduleDryRun = Resolve-WinOpsModuleDryRun -DryRun $DryRun -Settings $moduleSettings[$moduleName]
                         $params = @{
-                            DryRun = $DryRun
+                            DryRun = $moduleDryRun
                             Force  = $true
                         }
 
