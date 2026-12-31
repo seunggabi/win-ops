@@ -8,6 +8,7 @@ BeforeAll {
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName LogCleanup {}
     Mock Move-WinOpsToTrash -ModuleName LogCleanup { return @{ Hash = 'test'; Size = 1024 } }
+    Mock Remove-Item -ModuleName LogCleanup {}
 }
 
 Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
@@ -123,22 +124,17 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
         }
 
         It 'Should use trash when UseTrash is specified' {
-            Mock Get-ChildItem -ModuleName LogCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'archive.log'
-                        FullName = 'C:\Logs\archive.log'
-                        Length = 20MB
-                        LastWriteTime = (Get-Date).AddDays(-150)
-                        PSIsContainer = $false
-                    }
-                )
-            }
+            # The module opens the file to see whether it is locked, so it has to exist
+            $file = Join-Path $TestDrive 'archive.log'
+            Set-Content -Path $file -Value 'data'
+            (Get-Item $file).LastWriteTime = (Get-Date).AddDays(-150)
+            Mock Get-ChildItem -ModuleName LogCleanup { Get-Item (Join-Path $TestDrive 'archive.log') }
             Mock Test-Path -ModuleName LogCleanup { return $true }
 
             $result = Clear-WinOpsLogFiles -Location ApplicationLogs -UseTrash -Force -Confirm:$false
 
             Should -Invoke Move-WinOpsToTrash -ModuleName LogCleanup
+            Should -Not -Invoke Remove-Item -ModuleName LogCleanup
         }
 
         It 'Should filter by minimum size' {
@@ -215,7 +211,7 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{ LogName = 'Application'; RecordId = 1 }
                 )
             }
-            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith {}
+            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith { $global:LASTEXITCODE = 0 }
 
             $result = Clear-WinOpsEventLog -LogName Application -Force -Confirm:$false
 
@@ -226,7 +222,7 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
         It 'Should require elevation' {
             Mock -ModuleName LogCleanup -CommandName 'Test-IsElevated' -MockWith { return $false }
 
-            { Clear-WinOpsEventLog -LogName Application -Force -Confirm:$false } | Should -Throw 'administrator privileges'
+            { Clear-WinOpsEventLog -LogName Application -Force -Confirm:$false } | Should -Throw '*administrator privileges*'
         }
 
         It 'Should archive before clear when specified' {
@@ -236,7 +232,7 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{ LogName = 'Application'; RecordId = 1 }
                 )
             }
-            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith {}
+            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith { $global:LASTEXITCODE = 0 }
             Mock Test-Path -ModuleName LogCleanup { return $false }
             Mock New-Item -ModuleName LogCleanup {}
 
@@ -247,6 +243,39 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
             $result.ArchivePath | Should -Not -BeNullOrEmpty
         }
 
+        It 'Should not clear the log when archiving fails' {
+            Mock -ModuleName LogCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
+            Mock Get-WinEvent -ModuleName LogCleanup {
+                @(
+                    [PSCustomObject]@{ LogName = 'Application'; RecordId = 1 }
+                )
+            }
+            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith { $global:LASTEXITCODE = 5 }
+            Mock Test-Path -ModuleName LogCleanup { return $true }
+
+            $result = Clear-WinOpsEventLog -LogName Application -ArchiveBeforeClear -Force -Confirm:$false
+            $global:LASTEXITCODE = 0
+
+            $result.Success | Should -Be $false
+            $result.Error | Should -BeLike 'Archiving failed*'
+            Should -Invoke wevtutil -ModuleName LogCleanup -Times 1 -Exactly
+            Should -Not -Invoke wevtutil -ModuleName LogCleanup -ParameterFilter { $args -contains 'cl' }
+        }
+
+        It 'Should let WhatIf win over Force' {
+            Mock -ModuleName LogCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
+            Mock Get-WinEvent -ModuleName LogCleanup {
+                @(
+                    [PSCustomObject]@{ LogName = 'Application'; RecordId = 1 }
+                )
+            }
+            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith { $global:LASTEXITCODE = 0 }
+
+            $null = Clear-WinOpsEventLog -LogName Application -Force -WhatIf
+
+            Should -Not -Invoke wevtutil -ModuleName LogCleanup
+        }
+
         It 'Should clear all event logs when LogName is All' {
             Mock -ModuleName LogCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
             Mock Get-WinEvent -ModuleName LogCleanup {
@@ -254,7 +283,7 @@ Describe 'LogCleanup Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{ LogName = 'Application'; RecordId = 1 }
                 )
             }
-            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith {}
+            Mock -ModuleName LogCleanup -CommandName 'wevtutil' -MockWith { $global:LASTEXITCODE = 0 }
 
             $result = Clear-WinOpsEventLog -LogName All -Force -Confirm:$false
 

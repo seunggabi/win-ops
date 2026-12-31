@@ -262,6 +262,11 @@ function Clear-WinOpsDockerResources {
         [switch]$DryRun
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting Docker cleanup: $ResourceType"
 
     # Check if Docker is running
@@ -398,7 +403,7 @@ function Clear-WinOpsDockerResources {
             Write-Warning "This will remove all stopped containers, dangling images, unused volumes, networks, and build cache"
 
             if (-not $DryRun) {
-                if ($Force -or $PSCmdlet.ShouldProcess("All unused Docker resources", "Remove")) {
+                if ($PSCmdlet.ShouldProcess("All unused Docker resources", "Remove")) {
                     $command = if ($Force) { "system prune -a -f --volumes" } else { "system prune -f --volumes" }
                     $result = Invoke-DockerCommand -Command $command -Description "Prune Docker system"
                     $results += [PSCustomObject]@{

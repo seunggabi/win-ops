@@ -7,7 +7,11 @@ BeforeAll {
 
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName OrphanKiller {}
-    Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller { return $false }
+    # [SafetyLevel] only resolves inside Safety.psm1, so drop the type from mocks
+    Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller -RemoveParameterType Level { return $false }
+
+    # Never touch a real process from a unit test
+    Mock Stop-Process -ModuleName OrphanKiller {}
 }
 
 Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
@@ -35,7 +39,7 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{
                         ProcessId = 1234
                         Name = 'orphan.exe'
-                        ParentProcessId = 9999
+                        ParentProcessId = 0
                         CommandLine = 'orphan.exe'
                         CreationDate = (Get-Date).AddDays(-2)
                         WorkingSetSize = 100MB
@@ -58,9 +62,33 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                 @($proc)
             }
 
-            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60
+            $result = @(Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 -IncludeConsoleLess)
 
-            $result | Should -Not -BeNullOrEmpty
+            $result.ProcessName | Should -Be 'orphan.exe'
+        }
+
+        It 'Should skip windowless processes unless IncludeConsoleLess is specified' {
+            Mock Get-CimInstance -ModuleName OrphanKiller {
+                @(
+                    [PSCustomObject]@{
+                        ProcessId = 1235
+                        Name = 'background.exe'
+                        ParentProcessId = 9999
+                        CommandLine = 'background.exe'
+                        CreationDate = (Get-Date).AddDays(-2)
+                        WorkingSetSize = 100MB
+                        HandleCount = 50
+                    }
+                )
+            }
+            Mock Get-Process -ModuleName OrphanKiller {
+                $proc = New-MockObject -Type 'System.Diagnostics.Process'
+                $proc | Add-Member -NotePropertyName 'MainWindowHandle' -NotePropertyValue ([IntPtr]::Zero) -Force
+                @($proc)
+            }
+
+            Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 | Should -BeNullOrEmpty
+            Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 -IncludeConsoleLess | Should -Not -BeNullOrEmpty
         }
 
         It 'Should identify processes with terminated parents' {
@@ -83,7 +111,7 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                 @($proc)
             }
 
-            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60
+            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 -IncludeConsoleLess
 
             # Parent process 1111 doesn't exist
             $result | Should -Not -BeNullOrEmpty
@@ -135,14 +163,14 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                     }
                 )
             }
-            Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller { return $true }
+            Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller -RemoveParameterType Level { return $true }
             Mock Get-Process -ModuleName OrphanKiller {
                 $proc = New-MockObject -Type 'System.Diagnostics.Process'
                 $proc | Add-Member -NotePropertyName 'MainWindowHandle' -NotePropertyValue ([IntPtr]::Zero) -Force
                 @($proc)
             }
 
-            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60
+            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 -IncludeConsoleLess
 
             # Should not include protected processes
             $result | Should -BeNullOrEmpty
@@ -168,7 +196,7 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                 @($proc)
             }
 
-            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60
+            $result = Find-WinOpsOrphanedProcess -MinimumAgeMinutes 60 -IncludeConsoleLess
 
             $result[0].ProcessId | Should -Be 2000
             $result[0].ProcessName | Should -Be 'orphan.exe'
@@ -236,7 +264,7 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
                 $proc | Add-Member -NotePropertyName 'ProcessName' -NotePropertyValue 'lsass' -Force
                 @($proc)
             }
-            Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller { return $true }
+            Mock Test-WinOpsProcessProtected -ModuleName OrphanKiller -RemoveParameterType Level { return $true }
 
             $result = Stop-WinOpsOrphanedProcess -ProcessId 6000 -Force
 
@@ -262,6 +290,38 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
             # Should only stop target
             $result | Should -Not -BeNullOrEmpty
             $result[0].ProcessName | Should -Be 'target'
+        }
+
+        It 'Should only stop the piped process, not others with the same name' {
+            Mock Get-Process -ModuleName OrphanKiller {
+                param($Id, $Name)
+                $ids = if ($Id) { $Id } else { 8001, 8002, 8003 }
+                foreach ($i in $ids) { [PSCustomObject]@{ Id = $i; ProcessName = 'sameapp' } }
+            }
+
+            $found = [PSCustomObject]@{ ProcessId = 8002; ProcessName = 'sameapp' }
+            $result = @($found | Stop-WinOpsOrphanedProcess -Force)
+
+            $result.ProcessId | Should -Be 8002
+            Should -Invoke Stop-Process -ModuleName OrphanKiller -Times 1 -Exactly
+            Should -Invoke Stop-Process -ModuleName OrphanKiller -Times 1 -Exactly -ParameterFilter { $Id -eq 8002 }
+        }
+
+        It 'Should let WhatIf win over Force' {
+            $global:WinOpsTestClosed = $false
+            Mock Get-Process -ModuleName OrphanKiller {
+                $proc = [PSCustomObject]@{ Id = 8004; ProcessName = 'whatif' }
+                $proc | Add-Member -MemberType ScriptMethod -Name 'CloseMainWindow' -Value { $global:WinOpsTestClosed = $true }
+                $proc
+            }
+            Mock Start-Sleep -ModuleName OrphanKiller {}
+
+            $null = Stop-WinOpsOrphanedProcess -ProcessId 8004 -GracefulFirst -Force -WhatIf
+            $closed = $global:WinOpsTestClosed
+            Remove-Variable WinOpsTestClosed -Scope Global
+
+            $closed | Should -Be $false -Because 'WhatIf must not close the window'
+            Should -Not -Invoke Stop-Process -ModuleName OrphanKiller
         }
     }
 
@@ -327,6 +387,23 @@ Describe 'OrphanKiller Module' -Tag 'Unit', 'Module' {
             $child.ParentProcessId | Should -Be 100
             $child.ParentExists | Should -Be $true
         }
+
+        It 'Should return the subtree of the given process' {
+            # Win32_Process reports its IDs as uint32
+            Mock Get-CimInstance -ModuleName OrphanKiller {
+                foreach ($row in @(@(100, 0), @(200, 100), @(300, 200), @(400, 0))) {
+                    [PSCustomObject]@{
+                        ProcessId = [uint32]$row[0]
+                        Name = "p$($row[0]).exe"
+                        ParentProcessId = [uint32]$row[1]
+                    }
+                }
+            }
+
+            $result = Get-WinOpsProcessTree -ProcessId 100
+
+            $result.ProcessId | Should -Be @(100, 200, 300)
+        }
     }
 }
 
@@ -335,7 +412,8 @@ Describe 'OrphanKiller Integration Tests' -Tag 'Integration', 'Module' {
     Context 'Process Parent Detection' {
 
         It 'Should query process parent information via WMI' {
-            $processes = Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue |
+            # The first entry is the System Idle Process, which has ID 0
+            $processes = Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId > 0' -ErrorAction SilentlyContinue |
                 Select-Object -First 5
 
             $processes | Should -Not -BeNullOrEmpty

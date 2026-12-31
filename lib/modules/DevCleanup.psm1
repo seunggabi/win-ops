@@ -146,7 +146,7 @@ function Get-CacheSize {
         if ($expandedPath -like '*`**') {
             $items = Get-ChildItem -Path $expandedPath -Directory -Force -ErrorAction SilentlyContinue
             foreach ($item in $items) {
-                $size = (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                $size = (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                     Measure-Object -Property Length -Sum).Sum
                 if ($null -ne $size) {
                     $totalSize += $size
@@ -214,7 +214,7 @@ function Remove-CacheDirectory {
             try {
                 # Calculate size before removal
                 $itemSize = if ($item.PSIsContainer) {
-                    $childSize = (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                    $childSize = (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                         Measure-Object -Property Length -Sum).Sum
                     if ($null -eq $childSize) { 0 } else { $childSize }
                 } else {
@@ -232,7 +232,7 @@ function Remove-CacheDirectory {
                     if ($UseTrash) {
                         Move-WinOpsToTrash -Path $item.FullName -Module "DevCleanup.$CacheName" -ErrorAction Stop | Out-Null
                     } else {
-                        Remove-Item -Path $item.FullName -Recurse -Force -ErrorAction Stop
+                        Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
                     }
 
                     $removedSize += $itemSize
@@ -439,6 +439,11 @@ function Invoke-WinOpsDevCleanup {
         [switch]$DryRun
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting development cache cleanup"
 
     # Determine targets to clean
@@ -512,7 +517,7 @@ function Invoke-WinOpsDevCleanup {
         }
 
         # Confirmation
-        if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+        if (-not $PSCmdlet.ShouldProcess(
             "$($targetInfo.Name) ($([math]::Round($currentSize / 1MB, 2)) MB)",
             "Clear cache"
         )) {

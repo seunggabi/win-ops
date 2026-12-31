@@ -406,13 +406,20 @@ function Find-WinOpsOrphanedAppData {
     $installedApps = Get-InstalledApplications
     Write-Verbose "Found $($installedApps.Count) installed applications"
 
+    # Folders are orphaned when no installed app matches them. With no app list
+    # every folder would qualify, so skip the folder scans instead.
+    $canScanFolders = @($installedApps | Where-Object { $_ }).Count -gt 0
+    if (-not $canScanFolders -and $DataType -ne 'Shortcuts') {
+        Write-Warning "No installed applications could be read. Skipping the orphaned folder scan."
+    }
+
     $results = @{
         AppDataFolders = @()
         OrphanedShortcuts = @()
         ProgramFilesFolders = @()
     }
 
-    if ($DataType -in @('AppData', 'All')) {
+    if ($canScanFolders -and $DataType -in @('AppData', 'All')) {
         $ageInDays = if ($MinAgeInDays -gt 0) { $MinAgeInDays } else { 30 }
         Write-Verbose "Scanning for orphaned AppData folders (age: $ageInDays days)..."
         $results.AppDataFolders = Find-OrphanedAppDataFolders -InstalledApps $installedApps -MinAgeInDays $ageInDays
@@ -425,7 +432,7 @@ function Find-WinOpsOrphanedAppData {
         Write-Verbose "Found $($results.OrphanedShortcuts.Count) orphaned shortcuts"
     }
 
-    if ($DataType -in @('ProgramFiles', 'All')) {
+    if ($canScanFolders -and $DataType -in @('ProgramFiles', 'All')) {
         $ageInDays = if ($MinAgeInDays -gt 0) { $MinAgeInDays } else { 90 }
         Write-Verbose "Scanning for orphaned Program Files folders (age: $ageInDays days)..."
         $results.ProgramFilesFolders = Find-OrphanedProgramFiles -InstalledApps $installedApps -MinAgeInDays $ageInDays
@@ -499,6 +506,11 @@ function Clear-WinOpsOrphanedAppData {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting orphaned app data cleanup: $DataType"
 
     # Find orphaned data
@@ -540,12 +552,12 @@ function Clear-WinOpsOrphanedAppData {
                 continue
             }
 
-            if ($Force -or $PSCmdlet.ShouldProcess($folder.Path, "Remove orphaned AppData folder")) {
+            if ($PSCmdlet.ShouldProcess($folder.Path, "Remove orphaned AppData folder")) {
                 try {
                     if ($UseTrash) {
                         Move-WinOpsToTrash -Path $folder.Path -Module "OrphanAppCleanup" -ErrorAction Stop | Out-Null
                     } else {
-                        Remove-Item -Path $folder.Path -Recurse -Force -ErrorAction Stop
+                        Remove-Item -LiteralPath $folder.Path -Recurse -Force -ErrorAction Stop
                     }
                     $removedCount++
                     $spaceReclaimed += $folder.SizeMB
@@ -567,9 +579,9 @@ function Clear-WinOpsOrphanedAppData {
                 continue
             }
 
-            if ($Force -or $PSCmdlet.ShouldProcess($shortcut.ShortcutPath, "Remove orphaned shortcut")) {
+            if ($PSCmdlet.ShouldProcess($shortcut.ShortcutPath, "Remove orphaned shortcut")) {
                 try {
-                    Remove-Item -Path $shortcut.ShortcutPath -Force -ErrorAction Stop
+                    Remove-Item -LiteralPath $shortcut.ShortcutPath -Force -ErrorAction Stop
                     $removedCount++
                     Write-Verbose "Removed shortcut: $($shortcut.ShortcutPath)"
                 }
@@ -589,12 +601,12 @@ function Clear-WinOpsOrphanedAppData {
                 continue
             }
 
-            if ($Force -or $PSCmdlet.ShouldProcess($folder.Path, "Remove orphaned Program Files folder")) {
+            if ($PSCmdlet.ShouldProcess($folder.Path, "Remove orphaned Program Files folder")) {
                 try {
                     if ($UseTrash) {
                         Move-WinOpsToTrash -Path $folder.Path -Module "OrphanAppCleanup" -ErrorAction Stop | Out-Null
                     } else {
-                        Remove-Item -Path $folder.Path -Recurse -Force -ErrorAction Stop
+                        Remove-Item -LiteralPath $folder.Path -Recurse -Force -ErrorAction Stop
                     }
                     $removedCount++
                     $spaceReclaimed += $folder.SizeMB

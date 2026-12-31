@@ -7,7 +7,11 @@ BeforeAll {
 
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName ZombieKiller {}
-    Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller { return $false }
+    # [SafetyLevel] only resolves inside Safety.psm1, so drop the type from mocks
+    Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller -RemoveParameterType Level { return $false }
+
+    # Never touch a real process from a unit test
+    Mock Stop-Process -ModuleName ZombieKiller {}
 }
 
 Describe 'ZombieKiller Module' -Tag 'Unit', 'Module' {
@@ -62,7 +66,10 @@ Describe 'ZombieKiller Module' -Tag 'Unit', 'Module' {
                 $proc | Add-Member -NotePropertyName 'WorkingSet64' -NotePropertyValue 50MB -Force
                 $proc | Add-Member -NotePropertyName 'TotalProcessorTime' -NotePropertyValue ([TimeSpan]::FromMinutes(10)) -Force
                 $proc | Add-Member -NotePropertyName 'StartTime' -NotePropertyValue (Get-Date).AddHours(-1) -Force
-                $proc | Add-Member -MemberType ScriptMethod -Name 'Refresh' -Value {} -Force
+                # Five more CPU minutes between two samples is far above any threshold
+                $proc | Add-Member -MemberType ScriptMethod -Name 'Refresh' -Value {
+                    $this.TotalProcessorTime = $this.TotalProcessorTime.Add([TimeSpan]::FromMinutes(5))
+                } -Force
                 @($proc)
             }
             Mock Start-Sleep -ModuleName ZombieKiller {}
@@ -70,6 +77,7 @@ Describe 'ZombieKiller Module' -Tag 'Unit', 'Module' {
             $result = Find-WinOpsZombieProcess -IncludeHighCPU -CPUThreshold 80
 
             $result | Should -Not -BeNullOrEmpty
+            $result[0].Reasons | Should -BeLike 'High CPU*'
         }
 
         It 'Should find high memory processes' {
@@ -101,7 +109,7 @@ Describe 'ZombieKiller Module' -Tag 'Unit', 'Module' {
                 $proc | Add-Member -NotePropertyName 'MainWindowHandle' -NotePropertyValue ([IntPtr]::Zero) -Force
                 @($proc)
             }
-            Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller { return $true }
+            Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller -RemoveParameterType Level { return $true }
 
             $result = Find-WinOpsZombieProcess -IncludeNonResponding -SkipReconfirmation
 
@@ -227,12 +235,44 @@ Describe 'ZombieKiller Module' -Tag 'Unit', 'Module' {
                 $proc | Add-Member -NotePropertyName 'Responding' -NotePropertyValue $false -Force
                 @($proc)
             }
-            Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller { return $true }
+            Mock Test-WinOpsProcessProtected -ModuleName ZombieKiller -RemoveParameterType Level { return $true }
 
             $result = Stop-WinOpsZombieProcess -ProcessId 4 -Force
 
             $result[0].Success | Should -Be $false
             $result[0].Message | Should -Be 'Protected process'
+            Should -Not -Invoke Stop-Process -ModuleName ZombieKiller
+        }
+
+        It 'Should only stop the piped process, not others with the same name' {
+            Mock Get-Process -ModuleName ZombieKiller {
+                param($Id, $Name)
+                $ids = if ($Id) { $Id } else { 8001, 8002, 8003 }
+                foreach ($i in $ids) { [PSCustomObject]@{ Id = $i; ProcessName = 'sameapp' } }
+            }
+
+            $found = [PSCustomObject]@{ ProcessId = 8002; ProcessName = 'sameapp' }
+            $result = @($found | Stop-WinOpsZombieProcess -Force)
+
+            $result.ProcessId | Should -Be 8002
+            Should -Invoke Stop-Process -ModuleName ZombieKiller -Times 1 -Exactly
+            Should -Invoke Stop-Process -ModuleName ZombieKiller -Times 1 -Exactly -ParameterFilter { $Id -eq 8002 }
+        }
+
+        It 'Should let WhatIf win over Force' {
+            $global:WinOpsTestClosed = $false
+            Mock Get-Process -ModuleName ZombieKiller {
+                $proc = [PSCustomObject]@{ Id = 8004; ProcessName = 'whatif' }
+                $proc | Add-Member -MemberType ScriptMethod -Name 'CloseMainWindow' -Value { $global:WinOpsTestClosed = $true }
+                $proc
+            }
+            Mock Start-Sleep -ModuleName ZombieKiller {}
+
+            $null = Stop-WinOpsZombieProcess -ProcessId 8004 -GracefulFirst -Force -WhatIf
+            $closed = $global:WinOpsTestClosed
+            Remove-Variable WinOpsTestClosed -Scope Global
+
+            $closed | Should -Be $false -Because 'WhatIf must not close the window'
             Should -Not -Invoke Stop-Process -ModuleName ZombieKiller
         }
     }

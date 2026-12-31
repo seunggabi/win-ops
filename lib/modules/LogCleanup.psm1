@@ -320,7 +320,7 @@ function Remove-LogFiles {
                         if ($UseTrash) {
                             Move-WinOpsToTrash -Path $item.FullName -Module $LocationName -ErrorAction Stop | Out-Null
                         } else {
-                            Remove-Item -Path $item.FullName -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $item.FullName -Force -ErrorAction Stop
                         }
 
                         $removedCount++
@@ -426,6 +426,11 @@ function Clear-WinOpsLogFiles {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting log file cleanup: $Location"
 
     $isElevated = Test-IsElevated
@@ -479,7 +484,7 @@ function Clear-WinOpsLogFiles {
             continue
         }
 
-        if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+        if (-not $PSCmdlet.ShouldProcess(
             "$locationKey - $($logInfo.Count) files ($([math]::Round($logInfo.Size / 1MB, 2)) MB)",
             "Remove log files older than $effectiveAge days"
         )) {
@@ -565,6 +570,11 @@ function Clear-WinOpsEventLog {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     if (-not (Test-IsElevated)) {
         throw "Clearing Event Logs requires administrator privileges"
     }
@@ -592,7 +602,7 @@ function Clear-WinOpsEventLog {
             $eventLog = Get-WinEvent -LogName $logInfo.LogName -MaxEvents 1 -ErrorAction Stop
             $recordCount = (Get-WinEvent -LogName $logInfo.LogName -ErrorAction Stop).Count
 
-            if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+            if (-not $PSCmdlet.ShouldProcess(
                 "$($logInfo.LogName) ($recordCount records)",
                 "Clear Event Log"
             )) {
@@ -606,10 +616,16 @@ function Clear-WinOpsEventLog {
 
                 Write-Verbose "Archiving $($logInfo.LogName) to $archiveFile"
                 wevtutil epl $logInfo.LogName $archiveFile
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Archiving failed (wevtutil exit code $LASTEXITCODE), log was not cleared"
+                }
             }
 
             Write-Verbose "Clearing $($logInfo.LogName)..."
             wevtutil cl $logInfo.LogName
+            if ($LASTEXITCODE -ne 0) {
+                throw "Clearing failed (wevtutil exit code $LASTEXITCODE)"
+            }
 
             $results += [PSCustomObject]@{
                 LogName = $logInfo.LogName

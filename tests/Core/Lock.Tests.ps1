@@ -44,8 +44,7 @@ Describe "Lock Module - Lock-WinOps" {
         $result | Should -Be $true
     }
 
-    It "Creates lock metadata file" -Skip {
-        # TODO: Fix metadata file handling - failing in CI
+    It "Creates lock metadata file" {
         $originalLocalAppData = $env:LOCALAPPDATA
         try {
             # Ensure clean state for this test
@@ -74,8 +73,7 @@ Describe "Lock Module - Lock-WinOps" {
         Lock-WinOps -TimeoutSeconds 5 | Should -Be $true  # Second call should succeed
     }
 
-    It "Stores process metadata in lock file" -Skip {
-        # TODO: Fix metadata file handling - failing in CI
+    It "Stores process metadata in lock file" {
         $originalLocalAppData = $env:LOCALAPPDATA
         try {
             # Ensure clean state for this test
@@ -119,8 +117,7 @@ Describe "Lock Module - Unlock-WinOps" {
         { Unlock-WinOps } | Should -Not -Throw
     }
 
-    It "Removes metadata file on unlock" -Skip {
-        # TODO: Fix metadata file handling - failing in CI
+    It "Removes metadata file on unlock" {
         $originalLocalAppData = $env:LOCALAPPDATA
         try {
             $env:LOCALAPPDATA = $script:TestLockDir
@@ -197,14 +194,12 @@ Describe "Lock Module - Clear-WinOpsStaleLock" {
         }
     }
 
-    It "Returns false when no lock metadata exists" -Skip {
-        # TODO: Fix stale lock handling - failing in CI
+    It "Returns false when no lock metadata exists" {
         $result = Clear-WinOpsStaleLock
         $result | Should -Be $false
     }
 
-    It "Clears lock from non-existent process" -Skip {
-        # TODO: Fix stale lock handling - failing in CI
+    It "Clears lock from non-existent process" {
         # Create fake lock metadata with non-existent PID
         $metadataPath = Join-Path $script:TestLockDir "win-ops\.lock"
         New-Item -Path (Split-Path $metadataPath -Parent) -ItemType Directory -Force | Out-Null
@@ -229,8 +224,7 @@ Describe "Lock Module - Clear-WinOpsStaleLock" {
         $result | Should -Be $false
     }
 
-    It "Clears lock older than MaxAgeMinutes" -Skip {
-        # TODO: Fix stale lock handling - failing in CI
+    It "Clears lock older than MaxAgeMinutes" {
         $metadataPath = Join-Path $script:TestLockDir "win-ops\.lock"
         New-Item -Path (Split-Path $metadataPath -Parent) -ItemType Directory -Force | Out-Null
 
@@ -318,8 +312,7 @@ Describe "Lock Module - Force Acquisition" {
         }
     }
 
-    It "Clears stale lock when Force is specified" -Skip {
-        # TODO: Fix stale lock clearing - failing in CI
+    It "Clears stale lock when Force is specified" {
         # Create stale lock
         $metadataPath = Join-Path $script:TestLockDir "win-ops\.lock"
         New-Item -Path (Split-Path $metadataPath -Parent) -ItemType Directory -Force | Out-Null
@@ -332,8 +325,10 @@ Describe "Lock Module - Force Acquisition" {
         }
         $staleLock | ConvertTo-Json | Set-Content $metadataPath
 
-        $result = Lock-WinOps -Force -TimeoutSeconds 5
-        $result | Should -Be $true
+        $result = @(Lock-WinOps -Force -TimeoutSeconds 5)
+        $result | Should -HaveCount 1
+        $result[0] | Should -Be $true
+        (Get-Content $metadataPath -Raw | ConvertFrom-Json).PID | Should -Be $PID
     }
 }
 
@@ -384,8 +379,7 @@ Describe "Lock Module - Metadata Validation" {
         }
     }
 
-    It "Stores all required metadata fields" -Skip {
-        # TODO: Fix metadata fields storage - failing in CI
+    It "Stores all required metadata fields" {
         Lock-WinOps -TimeoutSeconds 5
 
         $metadataPath = Join-Path $script:TestLockDir "win-ops\.lock"
@@ -397,15 +391,13 @@ Describe "Lock Module - Metadata Validation" {
         $metadata.Process | Should -Not -BeNullOrEmpty
     }
 
-    It "Uses ISO 8601 format for StartTime" -Skip {
-        # TODO: Fix ISO 8601 format validation - failing in CI
+    It "Uses ISO 8601 format for StartTime" {
         Lock-WinOps -TimeoutSeconds 5
 
         $metadataPath = Join-Path $script:TestLockDir "win-ops\.lock"
-        $metadata = Get-Content $metadataPath -Raw | ConvertFrom-Json
 
-        # Should be parseable as DateTime
-        { [DateTime]::Parse($metadata.StartTime) } | Should -Not -Throw
+        # Read the raw text, because ConvertFrom-Json turns the value into a DateTime
+        Get-Content $metadataPath -Raw | Should -Match '"StartTime":\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
     }
 }
 

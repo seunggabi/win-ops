@@ -221,7 +221,7 @@ function Remove-PackageManagerCache {
             foreach ($item in $items) {
                 try {
                     $itemSize = if ($item.PSIsContainer) {
-                        $childSize = (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                        $childSize = (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                             Measure-Object -Property Length -Sum).Sum
                         if ($null -eq $childSize) { 0 } else { $childSize }
                     } else {
@@ -239,7 +239,7 @@ function Remove-PackageManagerCache {
                         if ($UseTrash) {
                             Move-WinOpsToTrash -Path $item.FullName -Module "PackageManager.$ManagerName" -ErrorAction Stop | Out-Null
                         } else {
-                            Remove-Item -Path $item.FullName -Recurse -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
                         }
 
                         $removedCount++
@@ -317,6 +317,11 @@ function Clear-WinOpsPackageManagerCache {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting package manager cache cleanup: $PackageManager"
 
     $isElevated = Test-IsElevated
@@ -376,7 +381,7 @@ function Clear-WinOpsPackageManagerCache {
             continue
         }
 
-        if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+        if (-not $PSCmdlet.ShouldProcess(
             "$($managerInfo.Name) cache ($([math]::Round($cacheSize / 1MB, 2)) MB)",
             "Clear cache"
         )) {

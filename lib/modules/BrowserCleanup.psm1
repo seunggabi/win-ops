@@ -342,7 +342,7 @@ function Remove-BrowserData {
                     }
 
                     $itemSize = if ($item.PSIsContainer) {
-                        $childSize = (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                        $childSize = (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                             Measure-Object -Property Length -Sum).Sum
                         if ($null -eq $childSize) { 0 } else { $childSize }
                     } else {
@@ -360,7 +360,7 @@ function Remove-BrowserData {
                         if ($UseTrash) {
                             Move-WinOpsToTrash -Path $item.FullName -Module "BrowserCleanup.$BrowserName" -ErrorAction Stop | Out-Null
                         } else {
-                            Remove-Item -Path $item.FullName -Recurse -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
                         }
 
                         $removedCount++
@@ -451,6 +451,11 @@ function Clear-WinOpsBrowserData {
         [switch]$DryRun
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting browser data cleanup: $Browser - $DataType"
 
     $browsersToClean = if ($Browser -eq 'All') {
@@ -540,7 +545,7 @@ function Clear-WinOpsBrowserData {
             }
 
             # Confirmation
-            if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+            if (-not $PSCmdlet.ShouldProcess(
                 "$($browserInfo.Name) $dataTypeKey ($([math]::Round($currentSize / 1MB, 2)) MB)",
                 "Clear browser data"
             )) {

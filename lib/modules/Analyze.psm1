@@ -167,7 +167,7 @@ function Get-ModuleTargets {
         'TmpCleanup' { $functionName = 'Get-WinOpsTempFileInfo' }
         'LogCleanup' { $functionName = 'Get-WinOpsLogFileInfo' }
         'BrowserCleanup' { $functionName = 'Get-WinOpsBrowserDataInfo' }
-        'DevCleanup' { $functionName = 'Get-WinOpsDevCacheInfo' }
+        'DevCleanup' { $functionName = 'Get-WinOpsDevCacheTargets' }
         'PackageManagerCleanup' { $functionName = 'Get-WinOpsPackageManagerInfo' }
         'DockerCleanup' { $functionName = 'Get-WinOpsDockerInfo' }
     }
