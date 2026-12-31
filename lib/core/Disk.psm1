@@ -375,7 +375,7 @@ function Get-WinOpsLargestFiles {
 
     process {
         try {
-            if (-not (Test-Path -Path $Path -PathType Container)) {
+            if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
                 Write-Error "Path '$Path' does not exist or is not a directory."
                 return
             }
@@ -489,7 +489,7 @@ function Get-WinOpsDirectorySize {
 
     process {
         try {
-            if (-not (Test-Path -Path $Path -PathType Container)) {
+            if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
                 Write-Error "Path '$Path' does not exist or is not a directory."
                 return
             }
