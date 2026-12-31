@@ -12,6 +12,49 @@ BeforeAll {
 
 Describe 'OrphanAppCleanup Module' -Tag 'Unit', 'Module' {
 
+    BeforeAll {
+        # Every folder the module scans, redirected to TestDrive for each test
+        $script:EnvNames = 'LOCALAPPDATA', 'APPDATA', 'ProgramData', 'USERPROFILE', 'PUBLIC', 'ProgramFiles', 'ProgramFiles(x86)'
+
+        function New-AppFolder {
+            param([string]$Path, [int]$Days)
+            $null = New-Item -Path $Path -ItemType Directory -Force
+            [IO.File]::WriteAllBytes((Join-Path $Path 'data.bin'), [byte[]]::new(2MB))
+            (Get-Item -LiteralPath $Path).LastWriteTime = (Get-Date).AddDays(-$Days)
+        }
+
+        function New-Shortcut {
+            param([string]$Path, [string]$Target)
+            $null = New-Item -Path (Split-Path $Path -Parent) -ItemType Directory -Force
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+            $link.TargetPath = $Target
+            $link.Save()
+        }
+    }
+
+    BeforeEach {
+        $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:SavedEnv = @{}
+        foreach ($name in $script:EnvNames) {
+            $script:SavedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+            $folder = Join-Path $script:Root ($name -replace '\W', '')
+            $null = New-Item -Path $folder -ItemType Directory -Force
+            [Environment]::SetEnvironmentVariable($name, $folder)
+        }
+        $script:Orphan = Join-Path $env:LOCALAPPDATA 'OrphanApp'
+        $script:StartMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu'
+
+        Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
+            [PSCustomObject]@{ DisplayName = 'Installed Tool' }
+        }
+    }
+
+    AfterEach {
+        foreach ($name in $script:EnvNames) {
+            [Environment]::SetEnvironmentVariable($name, $script:SavedEnv[$name])
+        }
+    }
+
     Context 'Module Loading' {
 
         It 'Should load OrphanAppCleanup module successfully' {
@@ -28,429 +71,185 @@ Describe 'OrphanAppCleanup Module' -Tag 'Unit', 'Module' {
     Context 'Find-WinOpsOrphanedAppData' {
 
         It 'Should find orphaned AppData folders' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{ DisplayName = 'Installed App 1' }
-                    [PSCustomObject]@{ DisplayName = 'Installed App 2' }
-                )
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Uninstalled App'
-                        FullName = 'C:\Users\Test\AppData\Local\Uninstalled App'
-                        LastWriteTime = (Get-Date).AddDays(-60)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path $script:Orphan -Days 60
+            New-AppFolder -Path (Join-Path $env:LOCALAPPDATA 'Installed Tool') -Days 60
 
-            $result = Find-WinOpsOrphanedAppData
+            $result = Find-WinOpsOrphanedAppData -DataType AppData
 
-            $result | Should -Not -BeNullOrEmpty
-            $result[0].Path | Should -BeLike '*Uninstalled App*'
-            $result[0].IsOrphaned | Should -Be $true
+            $result.TotalCount | Should -Be 1
+            $result.AppDataFolders[0].Path | Should -Be $script:Orphan
         }
 
         It 'Should filter by minimum age' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{ DisplayName = 'Installed App' }
-                )
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Old Orphan'
-                        FullName = 'C:\AppData\Old Orphan'
-                        LastWriteTime = (Get-Date).AddDays(-60)
-                        PSIsContainer = $true
-                    }
-                    [PSCustomObject]@{
-                        Name = 'New Orphan'
-                        FullName = 'C:\AppData\New Orphan'
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path (Join-Path $env:LOCALAPPDATA 'Old Orphan') -Days 60
+            New-AppFolder -Path (Join-Path $env:LOCALAPPDATA 'New Orphan') -Days 10
 
-            $result = Find-WinOpsOrphanedAppData -MinAgeInDays 30
+            $result = Find-WinOpsOrphanedAppData -DataType AppData -MinAgeInDays 30
 
-            # Should only return Old Orphan
-            $result | Should -Not -BeNullOrEmpty
-            $result.Count | Should -BeLessOrEqual 1
+            $result.AppDataFolders.Name | Should -Be 'Old Orphan'
         }
 
         It 'Should skip system folders' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Microsoft'
-                        FullName = 'C:\AppData\Microsoft'
-                        LastWriteTime = (Get-Date).AddDays(-100)
-                        PSIsContainer = $true
-                    }
-                    [PSCustomObject]@{
-                        Name = 'OrphanApp'
-                        FullName = 'C:\AppData\OrphanApp'
-                        LastWriteTime = (Get-Date).AddDays(-100)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path (Join-Path $env:LOCALAPPDATA 'Microsoft') -Days 100
+            New-AppFolder -Path (Join-Path $env:LOCALAPPDATA 'Programs') -Days 100
+            New-AppFolder -Path $script:Orphan -Days 100
 
-            $result = Find-WinOpsOrphanedAppData
+            $result = Find-WinOpsOrphanedAppData -DataType AppData
 
-            # Should skip Microsoft folder
-            ($result | Where-Object { $_.Path -like '*Microsoft*' }) | Should -BeNullOrEmpty
+            $result.AppDataFolders.Name | Should -Be 'OrphanApp'
+        }
+
+        It 'Should skip every folder when the installed applications cannot be read' {
+            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {}
+            New-AppFolder -Path $script:Orphan -Days 100
+            New-AppFolder -Path (Join-Path $env:ProgramFiles 'Some App') -Days 100
+
+            $result = Find-WinOpsOrphanedAppData -DataType All -WarningVariable warnings -WarningAction SilentlyContinue
+
+            $result.TotalCount | Should -Be 0
+            $warnings | Should -Not -BeNullOrEmpty
         }
 
         It 'Should calculate folder size' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                param($Path)
-                if ($Path -like '*AppData') {
-                    @(
-                        [PSCustomObject]@{
-                            Name = 'OrphanApp'
-                            FullName = 'C:\AppData\OrphanApp'
-                            LastWriteTime = (Get-Date).AddDays(-50)
-                            PSIsContainer = $true
-                        }
-                    )
-                } else {
-                    @(
-                        [PSCustomObject]@{
-                            Name = 'file.dat'
-                            Length = 50MB
-                            PSIsContainer = $false
-                        }
-                    )
-                }
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path $script:Orphan -Days 50
 
-            $result = Find-WinOpsOrphanedAppData
+            $result = Find-WinOpsOrphanedAppData -DataType AppData
 
-            $result[0].SizeMB | Should -BeGreaterThan 0
+            $result.AppDataFolders[0].SizeMB | Should -Be 2
+            $result.TotalSizeMB | Should -Be 2
         }
 
         It 'Should include all required properties' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'TestOrphan'
-                        FullName = 'C:\AppData\TestOrphan'
-                        LastWriteTime = (Get-Date).AddDays(-45)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path $script:Orphan -Days 45
 
-            $result = Find-WinOpsOrphanedAppData
+            $folder = (Find-WinOpsOrphanedAppData -DataType AppData).AppDataFolders[0]
 
-            $result[0].Name | Should -Be 'TestOrphan'
-            $result[0].Path | Should -Not -BeNullOrEmpty
-            $result[0].LastModified | Should -Not -BeNullOrEmpty
-            $result[0].AgeInDays | Should -BeGreaterThan 0
-            $result[0].SizeMB | Should -BeGreaterThan -1
-            $result[0].IsOrphaned | Should -Be $true
+            $folder.Name | Should -Be 'OrphanApp'
+            $folder.Path | Should -Not -BeNullOrEmpty
+            $folder.Location | Should -Be $env:LOCALAPPDATA
+            $folder.LastModified | Should -Not -BeNullOrEmpty
+            $folder.AgeInDays | Should -BeGreaterThan 44
         }
     }
 
     Context 'Clear-WinOpsOrphanedAppData' {
 
         It 'Should remove orphaned app data' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'OrphanApp'
-                        FullName = 'C:\AppData\OrphanApp'
-                        LastWriteTime = (Get-Date).AddDays(-50)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
-            Mock Remove-Item -ModuleName OrphanAppCleanup {}
+            New-AppFolder -Path $script:Orphan -Days 50
 
-            $result = Clear-WinOpsOrphanedAppData -Force -Confirm:$false
+            $result = Clear-WinOpsOrphanedAppData -DataType AppData -Force -Confirm:$false
 
-            $result | Should -Not -BeNullOrEmpty
-            $result.RemovedCount | Should -BeGreaterThan -1
-            Should -Invoke Remove-Item -ModuleName OrphanAppCleanup
+            $result.ItemsFound | Should -Be 1
+            $result.ItemsRemoved | Should -Be 1
+            $script:Orphan | Should -Not -Exist
         }
 
         It 'Should support DryRun mode' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'OrphanApp'
-                        FullName = 'C:\AppData\OrphanApp'
-                        LastWriteTime = (Get-Date).AddDays(-40)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path $script:Orphan -Days 40
 
-            $result = Clear-WinOpsOrphanedAppData -DryRun
+            $result = Clear-WinOpsOrphanedAppData -DataType AppData -DryRun
 
-            $result | Should -Not -BeNullOrEmpty
-            $result.WouldRemove | Should -Be $true
-            $result.RemovedCount | Should -Be 0
+            $result.DryRun | Should -Be $true
+            $result.ItemsFound | Should -Be 1
+            $result.ItemsRemoved | Should -Be 0
+            $script:Orphan | Should -Exist
+        }
 
-            Should -Not -Invoke Remove-Item -ModuleName OrphanAppCleanup
+        It 'Should let WhatIf win over Force' {
+            New-AppFolder -Path $script:Orphan -Days 40
+
+            $null = Clear-WinOpsOrphanedAppData -DataType AppData -UseTrash -Force -WhatIf
+
+            Should -Not -Invoke Move-WinOpsToTrash -ModuleName OrphanAppCleanup
+            $script:Orphan | Should -Exist
         }
 
         It 'Should use trash when UseTrash is specified' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'OrphanApp'
-                        FullName = 'C:\AppData\OrphanApp'
-                        LastWriteTime = (Get-Date).AddDays(-35)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-AppFolder -Path $script:Orphan -Days 35
 
-            $result = Clear-WinOpsOrphanedAppData -UseTrash -Force -Confirm:$false
+            $null = Clear-WinOpsOrphanedAppData -DataType AppData -UseTrash -Force -Confirm:$false
 
-            Should -Invoke Move-WinOpsToTrash -ModuleName OrphanAppCleanup
+            Should -Invoke Move-WinOpsToTrash -ModuleName OrphanAppCleanup -Times 1 -Exactly
+            $script:Orphan | Should -Exist -Because 'only the mocked trash may take the folder'
         }
 
         It 'Should filter by minimum age' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @()
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'OldOrphan'
-                        FullName = 'C:\AppData\OldOrphan'
-                        LastWriteTime = (Get-Date).AddDays(-100)
-                        PSIsContainer = $true
-                    }
-                    [PSCustomObject]@{
-                        Name = 'NewOrphan'
-                        FullName = 'C:\AppData\NewOrphan'
-                        LastWriteTime = (Get-Date).AddDays(-20)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
-            Mock Remove-Item -ModuleName OrphanAppCleanup {}
+            $newOrphan = Join-Path $env:LOCALAPPDATA 'NewOrphan'
+            New-AppFolder -Path $script:Orphan -Days 100
+            New-AppFolder -Path $newOrphan -Days 20
 
-            $result = Clear-WinOpsOrphanedAppData -MinAgeInDays 60 -Force -Confirm:$false
+            $result = Clear-WinOpsOrphanedAppData -DataType AppData -MinAgeInDays 60 -Force -Confirm:$false
 
-            # Should only remove OldOrphan
-            $result | Should -Not -BeNullOrEmpty
+            $result.ItemsRemoved | Should -Be 1
+            $script:Orphan | Should -Not -Exist
+            $newOrphan | Should -Exist
         }
 
         It 'Should skip currently installed applications' {
-            Mock Get-ItemProperty -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{ DisplayName = 'Installed App' }
-                )
-            }
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Installed App'
-                        FullName = 'C:\AppData\Installed App'
-                        LastWriteTime = (Get-Date).AddDays(-50)
-                        PSIsContainer = $true
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            $installed = Join-Path $env:LOCALAPPDATA 'Installed Tool'
+            New-AppFolder -Path $installed -Days 50
 
             $result = Clear-WinOpsOrphanedAppData -Force -Confirm:$false
 
-            $result.RemovedCount | Should -Be 0
-            Should -Not -Invoke Remove-Item -ModuleName OrphanAppCleanup
+            $result.ItemsRemoved | Should -Be 0
+            $installed | Should -Exist
         }
     }
 
-    Context 'Find-WinOpsOrphanedShortcuts' {
+    Context 'Orphaned shortcuts' {
+
+        BeforeEach {
+            $script:Broken = Join-Path $script:StartMenu 'Broken.lnk'
+            $script:Valid = Join-Path $script:StartMenu 'Valid.lnk'
+        }
 
         It 'Should find broken shortcuts' {
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Broken.lnk'
-                        FullName = 'C:\Desktop\Broken.lnk'
-                        Extension = '.lnk'
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock New-Object -ModuleName OrphanAppCleanup {
-                param($TypeName)
-                if ($TypeName -eq 'WScript.Shell') {
-                    $shell = New-Object PSObject
-                    $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
-                        param($Path)
-                        $shortcut = New-Object PSObject
-                        $shortcut | Add-Member -NotePropertyName TargetPath -NotePropertyValue 'C:\NonExistent\app.exe'
-                        return $shortcut
-                    }
-                    return $shell
-                }
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $false }
+            New-Shortcut -Path $script:Broken -Target (Join-Path $script:Root 'missing\app.exe')
 
-            $result = Find-WinOpsOrphanedShortcuts -Path 'C:\Desktop'
+            $result = Find-WinOpsOrphanedAppData -DataType Shortcuts
 
-            $result | Should -Not -BeNullOrEmpty
-            $result[0].ShortcutPath | Should -BeLike '*Broken.lnk*'
-            $result[0].IsBroken | Should -Be $true
+            $result.TotalCount | Should -Be 1
+            $result.OrphanedShortcuts[0].ShortcutPath | Should -Be $script:Broken
+            $result.OrphanedShortcuts[0].TargetPath | Should -BeLike '*app.exe'
         }
 
         It 'Should skip valid shortcuts' {
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Valid.lnk'
-                        FullName = 'C:\Desktop\Valid.lnk'
-                        Extension = '.lnk'
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock New-Object -ModuleName OrphanAppCleanup {
-                param($TypeName)
-                if ($TypeName -eq 'WScript.Shell') {
-                    $shell = New-Object PSObject
-                    $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
-                        param($Path)
-                        $shortcut = New-Object PSObject
-                        $shortcut | Add-Member -NotePropertyName TargetPath -NotePropertyValue 'C:\Windows\System32\notepad.exe'
-                        return $shortcut
-                    }
-                    return $shell
-                }
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $true }
+            New-Shortcut -Path $script:Valid -Target (Join-Path $env:SystemRoot 'System32\notepad.exe')
 
-            $result = Find-WinOpsOrphanedShortcuts -Path 'C:\Desktop'
+            $result = Find-WinOpsOrphanedAppData -DataType Shortcuts
 
-            # Should not return valid shortcuts
-            ($result | Where-Object { $_.IsBroken -eq $true }) | Should -BeNullOrEmpty
+            $result.TotalCount | Should -Be 0
         }
 
         It 'Should check multiple locations' {
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Shortcut.lnk'
-                        FullName = 'C:\Desktop\Shortcut.lnk'
-                        Extension = '.lnk'
-                        PSIsContainer = $false
-                    }
-                )
-            }
+            $missing = Join-Path $script:Root 'missing\app.exe'
+            New-Shortcut -Path $script:Broken -Target $missing
+            New-Shortcut -Path (Join-Path $env:PUBLIC 'Desktop\Other.lnk') -Target $missing
 
-            $result = Find-WinOpsOrphanedShortcuts -Path @('C:\Desktop', 'C:\StartMenu')
+            $result = Find-WinOpsOrphanedAppData -DataType Shortcuts
 
-            # Should handle multiple paths
-            $result | Should -BeOfType [Object]
+            $result.OrphanedShortcuts.ShortcutName | Sort-Object | Should -Be @('Broken.lnk', 'Other.lnk')
         }
-    }
-
-    Context 'Remove-WinOpsOrphanedShortcuts' {
 
         It 'Should remove broken shortcuts' {
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Broken.lnk'
-                        FullName = 'C:\Desktop\Broken.lnk'
-                        Extension = '.lnk'
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock New-Object -ModuleName OrphanAppCleanup {
-                param($TypeName)
-                if ($TypeName -eq 'WScript.Shell') {
-                    $shell = New-Object PSObject
-                    $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
-                        param($Path)
-                        $shortcut = New-Object PSObject
-                        $shortcut | Add-Member -NotePropertyName TargetPath -NotePropertyValue 'C:\NonExistent\app.exe'
-                        return $shortcut
-                    }
-                    return $shell
-                }
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $false }
-            Mock Remove-Item -ModuleName OrphanAppCleanup {}
+            New-Shortcut -Path $script:Broken -Target (Join-Path $script:Root 'missing\app.exe')
+            New-Shortcut -Path $script:Valid -Target (Join-Path $env:SystemRoot 'System32\notepad.exe')
 
-            $result = Remove-WinOpsOrphanedShortcuts -Path 'C:\Desktop' -Force -Confirm:$false
+            $result = Clear-WinOpsOrphanedAppData -DataType Shortcuts -Force -Confirm:$false
 
-            $result | Should -Not -BeNullOrEmpty
-            $result.RemovedCount | Should -BeGreaterThan -1
-            Should -Invoke Remove-Item -ModuleName OrphanAppCleanup
+            $result.ItemsRemoved | Should -Be 1
+            $script:Broken | Should -Not -Exist
+            $script:Valid | Should -Exist
         }
 
         It 'Should support DryRun mode' {
-            Mock Get-ChildItem -ModuleName OrphanAppCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'Broken.lnk'
-                        FullName = 'C:\Desktop\Broken.lnk'
-                        Extension = '.lnk'
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock New-Object -ModuleName OrphanAppCleanup {
-                param($TypeName)
-                if ($TypeName -eq 'WScript.Shell') {
-                    $shell = New-Object PSObject
-                    $shell | Add-Member -MemberType ScriptMethod -Name CreateShortcut -Value {
-                        param($Path)
-                        $shortcut = New-Object PSObject
-                        $shortcut | Add-Member -NotePropertyName TargetPath -NotePropertyValue 'C:\Missing\app.exe'
-                        return $shortcut
-                    }
-                    return $shell
-                }
-            }
-            Mock Test-Path -ModuleName OrphanAppCleanup { return $false }
+            New-Shortcut -Path $script:Broken -Target (Join-Path $script:Root 'missing\app.exe')
 
-            $result = Remove-WinOpsOrphanedShortcuts -Path 'C:\Desktop' -DryRun
+            $result = Clear-WinOpsOrphanedAppData -DataType Shortcuts -DryRun
 
-            $result.WouldRemove | Should -Be $true
-            $result.RemovedCount | Should -Be 0
-
-            Should -Not -Invoke Remove-Item -ModuleName OrphanAppCleanup
+            $result.DryRun | Should -Be $true
+            $result.ItemsRemoved | Should -Be 0
+            $script:Broken | Should -Exist
         }
     }
 }

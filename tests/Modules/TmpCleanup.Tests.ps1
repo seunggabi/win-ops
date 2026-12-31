@@ -79,155 +79,168 @@ Describe 'TmpCleanup Module' -Tag 'Unit', 'Module' {
 
     Context 'Clear-WinOpsTempFiles' {
 
-        It 'Should clear temp files from specified location' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'test.tmp'
-                        FullName = 'C:\Temp\test.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
+        # These run against real files under TestDrive, because the module checks
+        # for file locks through .NET, which cannot be mocked.
+        BeforeAll {
+            $script:SavedPaths = InModuleScope TmpCleanup {
+                $saved = @{}
+                foreach ($key in $script:TempLocations.Keys) { $saved[$key] = $script:TempLocations[$key].Paths }
+                $saved
             }
-            Mock Test-Path -ModuleName TmpCleanup { return $true }
-            Mock Remove-Item -ModuleName TmpCleanup {}
 
-            # Mock file lock test
-            Mock -ModuleName TmpCleanup -CommandName 'System.IO.File' -MockWith {
-                @{
-                    Open = { param($path, $mode, $access, $share)
-                        [PSCustomObject]@{
-                            Close = {}
-                            Dispose = {}
-                        }
-                    }
+            function New-AgedFile {
+                param([string]$Path, [int]$Days)
+                $null = [IO.Directory]::CreateDirectory((Split-Path $Path -Parent))
+                [IO.File]::WriteAllText($Path, 'temp data')
+                [IO.File]::SetLastWriteTime($Path, (Get-Date).AddDays(-$Days))
+            }
+
+            function Set-FolderAge {
+                param([string]$Path, [int]$Days)
+                [IO.Directory]::SetLastWriteTime($Path, (Get-Date).AddDays(-$Days))
+            }
+        }
+
+        BeforeEach {
+            # Every location, so that no test can reach a real one
+            $script:Root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            InModuleScope TmpCleanup -Parameters @{ Root = $script:Root } {
+                foreach ($key in @($script:TempLocations.Keys)) {
+                    $script:TempLocations[$key].Paths = @(Join-Path $Root $key)
                 }
             }
+            $script:UserTemp = Join-Path $script:Root 'UserTemp'
+            $script:OldFile = Join-Path $script:UserTemp 'old.tmp'
+            New-AgedFile -Path $script:OldFile -Days 30
+        }
+
+        AfterAll {
+            InModuleScope TmpCleanup -Parameters @{ Saved = $script:SavedPaths } {
+                foreach ($key in $Saved.Keys) { $script:TempLocations[$key].Paths = $Saved[$key] }
+            }
+        }
+
+        It 'Should clear temp files from specified location' {
+            $newFile = Join-Path $script:UserTemp 'new.tmp'
+            New-AgedFile -Path $newFile -Days 1
 
             $result = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
 
-            $result | Should -Not -BeNullOrEmpty
             $result.Location | Should -Be 'UserTemp'
+            $result.RemovedCount | Should -Be 1
+            $script:OldFile | Should -Not -Exist
+            $newFile | Should -Exist
         }
 
         It 'Should support DryRun mode' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'test.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
-            }
-
             $result = Clear-WinOpsTempFiles -Location UserTemp -DryRun
 
             $result | Should -Not -BeNullOrEmpty
             $result.WouldRemove | Should -Be $true
             $result.RemovedCount | Should -Be 0
+            $script:OldFile | Should -Exist
+        }
 
-            Should -Not -Invoke Remove-Item -ModuleName TmpCleanup
+        It 'Should let WhatIf win over Force' {
+            $null = Clear-WinOpsTempFiles -Location UserTemp -Force -WhatIf
+
+            $script:OldFile | Should -Exist
         }
 
         It 'Should use trash when UseTrash is specified' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'test.tmp'
-                        FullName = 'C:\Temp\test.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName TmpCleanup { return $true }
-
             $result = Clear-WinOpsTempFiles -Location UserTemp -UseTrash -Force -Confirm:$false
 
-            Should -Invoke Move-WinOpsToTrash -ModuleName TmpCleanup
+            $result.RemovedCount | Should -Be 1
+            Should -Invoke Move-WinOpsToTrash -ModuleName TmpCleanup -Times 1 -Exactly
+            $script:OldFile | Should -Exist -Because 'only the mocked trash may take the file'
         }
 
         It 'Should respect exclude patterns' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'important.tmp'
-                        FullName = 'C:\Temp\important.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                    [PSCustomObject]@{
-                        Name = 'deleteme.tmp'
-                        FullName = 'C:\Temp\deleteme.tmp'
-                        Length = 2048
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName TmpCleanup { return $true }
-            Mock Remove-Item -ModuleName TmpCleanup {}
+            $kept = Join-Path $script:UserTemp 'important.tmp'
+            $keptInFolder = Join-Path $script:UserTemp 'folder\important.tmp'
+            New-AgedFile -Path $kept -Days 30
+            New-AgedFile -Path $keptInFolder -Days 30
+            Set-FolderAge -Path (Split-Path $keptInFolder -Parent) -Days 30
 
             $result = Clear-WinOpsTempFiles -Location UserTemp -ExcludePatterns 'important*' -Force -Confirm:$false
 
-            # Should only process non-excluded files
-            $result | Should -Not -BeNullOrEmpty
+            $result.RemovedCount | Should -Be 1
+            $script:OldFile | Should -Not -Exist
+            $kept | Should -Exist
+            $keptInFolder | Should -Exist
+        }
+
+        It 'Should keep new files inside an old folder' {
+            $oldInFolder = Join-Path $script:UserTemp 'folder\old.tmp'
+            $newInFolder = Join-Path $script:UserTemp 'folder\new.tmp'
+            New-AgedFile -Path $oldInFolder -Days 30
+            New-AgedFile -Path $newInFolder -Days 1
+            Set-FolderAge -Path (Split-Path $newInFolder -Parent) -Days 30
+
+            $null = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
+
+            $newInFolder | Should -Exist
+            $oldInFolder | Should -Not -Exist
+        }
+
+        It 'Should remove a folder when everything in it is old' {
+            $oldInFolder = Join-Path $script:UserTemp 'folder\old.tmp'
+            New-AgedFile -Path $oldInFolder -Days 30
+            Set-FolderAge -Path (Split-Path $oldInFolder -Parent) -Days 30
+
+            $null = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
+
+            Split-Path $oldInFolder -Parent | Should -Not -Exist
+        }
+
+        It 'Should not treat brackets in a file name as a wildcard' {
+            $bracketFile = Join-Path $script:UserTemp 'page[1].tmp'
+            $otherFile = Join-Path $script:UserTemp 'page1.tmp'
+            New-AgedFile -Path $bracketFile -Days 30
+            New-AgedFile -Path $otherFile -Days 1
+
+            $null = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
+
+            Test-Path -LiteralPath $bracketFile | Should -Be $false
+            Test-Path -LiteralPath $otherFile | Should -Be $true
         }
 
         It 'Should skip files that are in use' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'locked.tmp'
-                        FullName = 'C:\Temp\locked.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
+            $handle = [IO.File]::Open($script:OldFile, 'Open', 'Read', 'None')
+            try {
+                $result = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
             }
-            Mock Test-Path -ModuleName TmpCleanup { return $true }
+            finally {
+                $handle.Dispose()
+            }
 
-            $result = Clear-WinOpsTempFiles -Location UserTemp -Force -Confirm:$false
-
-            # Should skip locked files
-            $result.SkippedCount | Should -BeGreaterThan -1
+            $result.SkippedCount | Should -Be 1
+            $result.RemovedCount | Should -Be 0
+            $script:OldFile | Should -Exist
         }
 
         It 'Should require elevation for system locations' {
             Mock -ModuleName TmpCleanup -CommandName 'Test-IsElevated' -MockWith { return $false }
+            $systemFile = Join-Path $script:Root 'SystemTemp\old.tmp'
+            New-AgedFile -Path $systemFile -Days 30
 
             $result = Clear-WinOpsTempFiles -Location SystemTemp -Force -Confirm:$false
 
             # Should skip due to lack of elevation
             $result | Should -BeNullOrEmpty -Because 'SystemTemp requires elevation'
+            $systemFile | Should -Exist
         }
 
         It 'Should clean all locations when Location is All' {
-            Mock Get-ChildItem -ModuleName TmpCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'test.tmp'
-                        FullName = 'C:\Temp\test.tmp'
-                        Length = 1024
-                        LastWriteTime = (Get-Date).AddDays(-10)
-                        PSIsContainer = $false
-                    }
-                )
-            }
-            Mock Test-Path -ModuleName TmpCleanup { return $true }
-            Mock Remove-Item -ModuleName TmpCleanup {}
             Mock -ModuleName TmpCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
+            foreach ($key in $script:SavedPaths.Keys) {
+                New-AgedFile -Path (Join-Path $script:Root "$key\ancient.tmp") -Days 200
+            }
 
             $result = Clear-WinOpsTempFiles -Location All -Force -Confirm:$false
 
-            $result.Count | Should -BeGreaterThan 1
+            $result.Count | Should -Be $script:SavedPaths.Count
+            Get-ChildItem $script:Root -Recurse -Filter 'ancient.tmp' | Should -BeNullOrEmpty
         }
     }
 }

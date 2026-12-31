@@ -6,10 +6,9 @@ BeforeAll {
 
     # Mock CIM data for testing
     Mock -ModuleName Snapshot New-CimSession {
-        return [PSCustomObject]@{
-            Id = 1
-            Name = 'MockCimSession'
-        }
+        # Get-CimInstance and Remove-CimSession only accept a real CimSession.
+        # This one connects to nothing until it is queried, and the query is mocked.
+        return [Microsoft.Management.Infrastructure.CimSession]::Create($null)
     }
 
     Mock -ModuleName Snapshot Get-CimInstance {
@@ -396,7 +395,7 @@ Describe "Compare-WinOpsSnapshot" {
 
             $comparison = Compare-WinOpsSnapshot -Before $before -After $after -Format Raw
 
-            $comparison.Memory.FreedBytes | Should -Be -2GB
+            $comparison.Memory.FreedBytes | Should -Be (-2GB)
             $comparison.Memory.UsedPercentChange | Should -BeGreaterThan 0
         }
     }
@@ -565,18 +564,6 @@ Describe "Import-WinOpsSnapshot" {
     }
 }
 
-Describe "Module cleanup" {
-    Context "CIM session cleanup" {
-        It "Should cleanup CIM session on module removal" {
-            # Create snapshot to initialize CIM session
-            Get-WinOpsSnapshot | Out-Null
-
-            # Remove module should trigger cleanup
-            { Remove-Module -Name Snapshot -ErrorAction SilentlyContinue } | Should -Not -Throw
-        }
-    }
-}
-
 Describe "Error handling" {
     Context "CIM failures" {
         It "Should handle CIM session creation failure" {
@@ -607,7 +594,8 @@ Describe "Integration scenarios" {
             $before = Get-WinOpsSnapshot
 
             # Simulate cleanup (would happen here)
-            Start-Sleep -Milliseconds 100
+            # Timestamps have a resolution of one second
+            Start-Sleep -Milliseconds 1100
 
             # Capture after
             $after = Get-WinOpsSnapshot
@@ -636,6 +624,20 @@ Describe "Integration scenarios" {
             $loadedAfter = Import-WinOpsSnapshot -Path $afterPath
 
             { Compare-WinOpsSnapshot -Before $loadedBefore -After $loadedAfter } | Should -Not -Throw
+        }
+    }
+}
+
+# Keep last: it unloads the module under test
+Describe "Module cleanup" {
+    Context "CIM session cleanup" {
+        It "Should cleanup CIM session on module removal" {
+            # Create snapshot to initialize CIM session
+            Get-WinOpsSnapshot | Out-Null
+
+            # Remove module should trigger cleanup
+            { Remove-Module -Name Snapshot -ErrorAction Stop } | Should -Not -Throw
+            Get-Module -Name Snapshot | Should -BeNullOrEmpty
         }
     }
 }

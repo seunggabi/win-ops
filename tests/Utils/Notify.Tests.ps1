@@ -39,7 +39,7 @@ Describe "Initialize-WinOpsNotify" {
         It "Should detect scheduled mode" {
             Initialize-WinOpsNotify
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'ScheduledMode'
+            $support.Keys | Should -Contain 'ScheduledMode'
         }
 
         It "Should not re-initialize unless forced" {
@@ -58,7 +58,7 @@ Describe "Initialize-WinOpsNotify" {
         It "Should detect BurntToast availability" {
             Initialize-WinOpsNotify -Force
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'BurntToastAvailable'
+            $support.Keys | Should -Contain 'BurntToastAvailable'
         }
 
         It "Should set BurntToastAvailable to false when module not found" {
@@ -168,27 +168,27 @@ Describe "Test-WinOpsNotificationSupport" {
 
         It "Should include initialized status" {
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'Initialized'
+            $support.Keys | Should -Contain 'Initialized'
         }
 
         It "Should include BurntToast availability" {
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'BurntToastAvailable'
+            $support.Keys | Should -Contain 'BurntToastAvailable'
         }
 
         It "Should include scheduled mode status" {
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'ScheduledMode'
+            $support.Keys | Should -Contain 'ScheduledMode'
         }
 
         It "Should include user session status" {
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'UserSession'
+            $support.Keys | Should -Contain 'UserSession'
         }
 
         It "Should include recommended method" {
             $support = Test-WinOpsNotificationSupport
-            $support.PSObject.Properties.Name | Should -Contain 'RecommendedMethod'
+            $support.Keys | Should -Contain 'RecommendedMethod'
         }
 
         It "Should recommend fallback when BurntToast unavailable" {

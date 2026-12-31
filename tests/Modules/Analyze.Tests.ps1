@@ -5,6 +5,11 @@ BeforeAll {
     $modulePath = Join-Path $PSScriptRoot '..\..\lib\modules\Analyze.psm1'
     Import-Module $modulePath -Force
 
+    # The target functions have to exist before they can be mocked
+    foreach ($name in 'CacheCleanup', 'TmpCleanup', 'DevCleanup') {
+        Import-Module (Join-Path $PSScriptRoot "..\..\lib\modules\$name.psm1") -Force -Global
+    }
+
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName Analyze {}
 }
@@ -32,10 +37,10 @@ Describe 'Analyze Module' -Tag 'Unit', 'Module' {
 
             # Mock Get-Command to simulate available Get-*Targets functions
             Mock Get-Command -ModuleName Analyze {
-                param($CommandName, $ErrorAction)
                 [PSCustomObject]@{
-                    Name = $CommandName
+                    Name = $Name
                     CommandType = 'Function'
+                    Parameters = @{}
                 }
             }
 
@@ -86,6 +91,18 @@ Describe 'Analyze Module' -Tag 'Unit', 'Module' {
             $result | Should -Not -BeNullOrEmpty
             # Only Cache category should be included
             $result.Summary | Should -Not -BeNullOrEmpty
+            $result.Summary.Category | Should -Be 'Cache'
+        }
+
+        It 'Should include development caches' {
+            Mock Get-WinOpsDevCacheTargets -ModuleName Analyze {
+                [PSCustomObject]@{ Name = 'npm Cache'; TotalSize = 104857600; TotalSizeMB = 100 }
+            }
+
+            $result = Get-WinOpsAnalysis -Category Development -Detailed -NoVisual
+
+            $result.AllTargets.Name | Should -Be 'npm Cache'
+            $result.TotalReclaimableMB | Should -Be 100
         }
 
         It 'Should calculate total reclaimable space' {
