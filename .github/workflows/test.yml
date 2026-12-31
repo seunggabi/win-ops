@@ -7,10 +7,16 @@ on:
     branches: [ main, develop ]
   workflow_dispatch:
 
+# A new commit of a pull request replaces its older run. Every other run is kept.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Run Tests
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       checks: write
@@ -88,6 +94,7 @@ jobs:
   module-tests:
     name: Module and Utility Tests
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
@@ -118,6 +125,7 @@ jobs:
   lint:
     name: PSScriptAnalyzer
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
