@@ -40,21 +40,21 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             Mock Get-Command -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Name = 'docker'; CommandType = 'Application' }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                '25.0.0'
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 0
+                if ("$args" -like 'version*') { '25.0.0' }
             }
             Mock Test-Path -ModuleName DockerCleanup { return $true }
             Mock Get-Item -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Length = 10GB }
             }
-            $global:LASTEXITCODE = 0
 
             $result = Get-WinOpsDockerInfo
 
             $result | Should -Not -BeNullOrEmpty
             $result.Installed | Should -Be $true
             $result.Running | Should -Be $true
-            $result.Version | Should -Not -BeNullOrEmpty
+            $result.Version | Should -Be '25.0.0'
         }
 
         It 'Should handle Docker not installed' {
@@ -71,14 +71,14 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             Mock Get-Command -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Name = 'docker'; CommandType = 'Application' }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                '25.0.0'
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 0
+                if ("$args" -like 'version*') { '25.0.0' }
             }
             Mock Test-Path -ModuleName DockerCleanup { return $true }
             Mock Get-Item -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Length = 20GB }
             }
-            $global:LASTEXITCODE = 0
 
             $result = Get-WinOpsDockerInfo
 

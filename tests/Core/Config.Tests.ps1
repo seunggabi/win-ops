@@ -430,14 +430,16 @@ Describe "Config Module - Initialize-WinOpsConfig" {
 }
 
 Describe "Config Module - Edge Cases" {
-    It "Handles empty configuration files" -Skip {
-        # TODO: Fix test isolation issue - failing in CI
+    It "Handles empty configuration files" {
         New-Item -Path $script:TestConfigDir -ItemType Directory -Force | Out-Null
         "{}" | Set-Content $script:TestConfigPath
 
-        $result = Read-JsonConfigFile -Path $script:TestConfigPath
-        $result | Should -Not -BeNull
-        $result.PSObject.Properties.Count | Should -BeGreaterOrEqual 0
+        # Read-JsonConfigFile is private to the module
+        $result = InModuleScope Config -Parameters @{ Path = $script:TestConfigPath } {
+            Read-JsonConfigFile -Path $Path
+        }
+        $null -eq $result | Should -Be $false
+        @($result.PSObject.Properties) | Should -HaveCount 0
     }
 
     It "Handles deeply nested key paths" {
