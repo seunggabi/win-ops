@@ -108,6 +108,7 @@ function Write-WinOpsColor {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true, ValueFromPipeline = $true)]
+        [AllowEmptyString()]
         [string]$Text,
 
         [Parameter(Mandatory = $false)]
@@ -170,6 +171,7 @@ function Format-WinOpsTable {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true, ValueFromPipeline = $true)]
+        [AllowEmptyCollection()]
         [array]$Data,
 
         [Parameter(Mandatory = $false)]
@@ -257,6 +259,7 @@ function Write-WinOpsHeader {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
         [string]$Title
     )
 

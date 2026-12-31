@@ -291,6 +291,25 @@ function Remove-TempFiles {
                         continue
                     }
 
+                    # A folder is removed with everything in it, so its own
+                    # timestamp and name are not enough: keep it while it holds
+                    # anything too new or excluded. Its old files are handled
+                    # one by one.
+                    if ($item.PSIsContainer) {
+                        $keep = Get-ChildItem -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue |
+                            Where-Object {
+                                $child = $_
+                                ($cutoffDate -and $child.LastWriteTime -gt $cutoffDate) -or
+                                ($ExcludePatterns | Where-Object { $child.Name -like $_ -or $child.FullName -like $_ })
+                            } | Select-Object -First 1
+
+                        if ($keep) {
+                            Write-Verbose "Keeping folder with new or excluded content: $($item.FullName)"
+                            $skippedCount++
+                            continue
+                        }
+                    }
+
                     # Check if file is in use
                     if (-not $item.PSIsContainer) {
                         try {
@@ -312,7 +331,7 @@ function Remove-TempFiles {
                     }
 
                     $itemSize = if ($item.PSIsContainer) {
-                        $childSize = (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                        $childSize = (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                             Measure-Object -Property Length -Sum).Sum
                         if ($null -eq $childSize) { 0 } else { $childSize }
                     } else {
@@ -330,7 +349,7 @@ function Remove-TempFiles {
                         if ($UseTrash) {
                             Move-WinOpsToTrash -Path $item.FullName -Module $LocationName -ErrorAction Stop | Out-Null
                         } else {
-                            Remove-Item -Path $item.FullName -Recurse -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
                         }
 
                         $removedCount++
@@ -434,6 +453,11 @@ function Clear-WinOpsTempFiles {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     Write-WinOpsLog -Level INFO -Message "Starting temp file cleanup: $Location"
 
     # Check elevation for locations that require it
@@ -491,7 +515,7 @@ function Clear-WinOpsTempFiles {
         }
 
         # Confirmation
-        if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+        if (-not $PSCmdlet.ShouldProcess(
             "$locationKey - $($fileInfo.Count) items ($([math]::Round($fileInfo.Size / 1MB, 2)) MB)",
             "Remove temporary files older than $effectiveAge days"
         )) {
