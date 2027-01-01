@@ -245,8 +245,21 @@ function Remove-CacheFiles {
                         continue
                     }
 
+                    # A folder is removed with everything in it, so its own
+                    # timestamp is not enough: keep it while it holds anything
+                    # too new. Its old files are handled one by one.
+                    if ($cutoffDate -and $item.PSIsContainer) {
+                        $newer = Get-ChildItem -LiteralPath $item.FullName -Recurse -Force -ErrorAction SilentlyContinue |
+                            Where-Object { $_.LastWriteTime -gt $cutoffDate } | Select-Object -First 1
+
+                        if ($newer) {
+                            Write-Verbose "Keeping folder with newer content: $($item.FullName)"
+                            continue
+                        }
+                    }
+
                     $itemSize = if ($item.PSIsContainer) {
-                        (Get-ChildItem -Path $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
+                        (Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue |
                             Measure-Object -Property Length -Sum).Sum
                     } else {
                         $item.Length
@@ -262,7 +275,7 @@ function Remove-CacheFiles {
                         if ($UseTrash) {
                             Move-WinOpsToTrash -Path $item.FullName -Module $CacheName -ErrorAction Stop | Out-Null
                         } else {
-                            Remove-Item -Path $item.FullName -Recurse -Force -ErrorAction Stop
+                            Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
                         }
 
                         $removedCount++
@@ -356,6 +369,11 @@ function Clear-WinOpsCache {
         [switch]$Force
     )
 
+    # -Force skips the prompt, but must never override -WhatIf.
+    if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+        $ConfirmPreference = 'None'
+    }
+
     $msg = if (Get-Command Get-WinOpsMessage -ErrorAction SilentlyContinue) {
         Get-WinOpsMessage -Key 'Cache_Starting' -Args $CacheType, $AgeInDays
     } else {
@@ -401,7 +419,7 @@ function Clear-WinOpsCache {
         }
 
         # Confirmation for interactive mode
-        if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+        if (-not $PSCmdlet.ShouldProcess(
             "$cacheKey ($([math]::Round($currentSize / 1MB, 2)) MB)",
             "Clear cache"
         )) {
@@ -570,7 +588,7 @@ function Optimize-WinOpsIconCache {
 
             foreach ($file in $files) {
                 try {
-                    Remove-Item -Path $file.FullName -Force -ErrorAction Stop
+                    Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
                     Write-Verbose "Removed: $($file.FullName)"
                 }
                 catch {

@@ -8,6 +8,7 @@ BeforeAll {
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName CacheCleanup {}
     Mock Move-WinOpsToTrash -ModuleName CacheCleanup { return @{ Hash = 'test'; Size = 1024 } }
+    Mock Remove-Item -ModuleName CacheCleanup {}
 }
 
 Describe 'CacheCleanup Module' -Tag 'Unit', 'Module' {
@@ -143,6 +144,26 @@ Describe 'CacheCleanup Module' -Tag 'Unit', 'Module' {
 
             # Should only remove old file
             $result.RemovedCount | Should -BeGreaterThan 0
+        }
+
+        It 'Should keep an old folder that holds newer files, and take names literally' {
+            $folder = Join-Path $TestDrive 'mixed'
+            $null = New-Item -Path (Join-Path $folder 'sub') -ItemType Directory -Force
+            foreach ($name in 'sub\new.dat', 'sub\old[1].dat') {
+                [IO.File]::WriteAllText((Join-Path $folder $name), 'data')
+            }
+            [IO.File]::SetLastWriteTime((Join-Path $folder 'sub\old[1].dat'), (Get-Date).AddDays(-60))
+            [IO.Directory]::SetLastWriteTime((Join-Path $folder 'sub'), (Get-Date).AddDays(-60))
+
+            $result = InModuleScope CacheCleanup -Parameters @{ Folder = $folder } {
+                Remove-CacheFiles -Paths $Folder -AgeInDays 30 -Confirm:$false
+            }
+
+            $result.RemovedCount | Should -Be 1
+            Should -Invoke Remove-Item -ModuleName CacheCleanup -Times 1 -Exactly
+            Should -Invoke Remove-Item -ModuleName CacheCleanup -Times 1 -Exactly -ParameterFilter {
+                "$LiteralPath".EndsWith('old[1].dat')
+            }
         }
 
         It 'Should clean all cache types when CacheType is All' {

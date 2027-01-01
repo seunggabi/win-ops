@@ -65,7 +65,9 @@ function Lock-WinOps {
         # Clear stale locks if Force is specified
         if ($Force) {
             Write-Verbose "Force flag set, clearing stale locks..."
-            Clear-WinOpsStaleLock
+            # Its result must not join the output: two values are always truthy, so
+            # a caller would take a failed lock for an acquired one.
+            $null = Clear-WinOpsStaleLock
         }
 
         # Check if already locked by this process

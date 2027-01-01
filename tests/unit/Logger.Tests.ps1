@@ -18,6 +18,14 @@ AfterAll {
 }
 
 Describe 'Logger Module' {
+    BeforeAll {
+        # Only ERROR, or the tenth buffered message, reaches the file at once
+        function Get-FlushedLog {
+            InModuleScope Logger { Flush-LogBuffer }
+            Get-Content -Path $script:TestLogPath -Raw
+        }
+    }
+
     Context 'Module Import' {
         It 'Should export required functions' {
             $commands = Get-Command -Module Logger
@@ -69,36 +77,31 @@ Describe 'Logger Module' {
 
         It 'Should write INFO log message' {
             Write-WinOpsLog -Level INFO -Message 'Test info message'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match '\[INFO\] Test info message'
         }
 
         It 'Should write ERROR log message' {
             Write-WinOpsLog -Level ERROR -Message 'Test error message'
-            Start-Sleep -Milliseconds 100
             $content = Get-Content -Path $script:TestLogPath -Raw
             $content | Should -Match '\[ERROR\] Test error message'
         }
 
         It 'Should write WARN log message' {
             Write-WinOpsLog -Level WARN -Message 'Test warning message'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match '\[WARN\] Test warning message'
         }
 
         It 'Should write DEBUG log message' {
             Write-WinOpsLog -Level DEBUG -Message 'Test debug message'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match '\[DEBUG\] Test debug message'
         }
 
         It 'Should include timestamp in log format' {
             Write-WinOpsLog -Level INFO -Message 'Timestamp test'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match '\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\]'
         }
 
@@ -108,8 +111,7 @@ Describe 'Logger Module' {
                 Action = 'login'
             }
             Write-WinOpsLog -Level INFO -Message 'User action' -Context $context
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match 'Context:'
             $content | Should -Match 'UserId'
         }
@@ -120,8 +122,7 @@ Describe 'Logger Module' {
             } catch {
                 Write-WinOpsLog -Level ERROR -Message 'Exception caught' -Exception $_
             }
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match 'Test exception'
         }
     }
@@ -141,7 +142,7 @@ Describe 'Logger Module' {
         It 'Should not log messages below threshold' {
             Write-WinOpsLog -Level INFO -Message 'Should not appear'
             Write-WinOpsLog -Level DEBUG -Message 'Should not appear either'
-            Start-Sleep -Milliseconds 100
+            InModuleScope Logger { Flush-LogBuffer }
 
             if (Test-Path -Path $script:TestLogPath) {
                 $content = Get-Content -Path $script:TestLogPath -Raw
@@ -152,8 +153,7 @@ Describe 'Logger Module' {
         It 'Should log messages at or above threshold' {
             Write-WinOpsLog -Level WARN -Message 'Should appear'
             Write-WinOpsLog -Level ERROR -Message 'Should also appear'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match 'Should appear'
             $content | Should -Match 'Should also appear'
         }
@@ -161,8 +161,7 @@ Describe 'Logger Module' {
         It 'Should update log level dynamically' {
             Set-WinOpsLogLevel -Level 'DEBUG'
             Write-WinOpsLog -Level DEBUG -Message 'Now visible'
-            Start-Sleep -Milliseconds 100
-            $content = Get-Content -Path $script:TestLogPath -Raw
+            $content = Get-FlushedLog
             $content | Should -Match 'Now visible'
         }
     }

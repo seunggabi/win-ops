@@ -343,7 +343,7 @@ function Stop-WinOpsZombieProcess {
         Process ID(s) to terminate.
 
     .PARAMETER ProcessName
-        Process name(s) to terminate.
+        Process name(s) to terminate. Ignored when ProcessId is also given.
 
     .PARAMETER Force
         Force termination without confirmation.
@@ -376,6 +376,11 @@ function Stop-WinOpsZombieProcess {
     )
 
     begin {
+        # -Force skips the prompt, but must never override -WhatIf.
+        if ($Force -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+            $ConfirmPreference = 'None'
+        }
+
         $results = @()
     }
 
@@ -384,15 +389,17 @@ function Stop-WinOpsZombieProcess {
         $processesToKill = @()
 
         if ($ProcessId) {
-            foreach ($pid in $ProcessId) {
-                $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+            foreach ($targetId in $ProcessId) {
+                $proc = Get-Process -Id $targetId -ErrorAction SilentlyContinue
                 if ($proc) {
                     $processesToKill += $proc
                 }
             }
         }
 
-        if ($ProcessName) {
+        # Piped Find-* results carry both properties. The ID is the exact target;
+        # also matching on the name would kill every other process of that name.
+        if ($ProcessName -and -not $ProcessId) {
             foreach ($name in $ProcessName) {
                 $procs = Get-Process -Name $name -ErrorAction SilentlyContinue
                 if ($procs) {
@@ -417,7 +424,7 @@ function Stop-WinOpsZombieProcess {
                     continue
                 }
 
-                if (-not $Force -and -not $PSCmdlet.ShouldProcess(
+                if (-not $PSCmdlet.ShouldProcess(
                     "$($process.ProcessName) (PID: $($process.Id))",
                     "Terminate process"
                 )) {

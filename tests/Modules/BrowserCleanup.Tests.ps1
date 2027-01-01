@@ -8,6 +8,7 @@ BeforeAll {
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName BrowserCleanup {}
     Mock Move-WinOpsToTrash -ModuleName BrowserCleanup { return @{ Hash = 'test'; Size = 1024 } }
+    Mock Remove-Item -ModuleName BrowserCleanup {}
 }
 
 Describe 'BrowserCleanup Module' -Tag 'Unit', 'Module' {
@@ -156,7 +157,7 @@ Describe 'BrowserCleanup Module' -Tag 'Unit', 'Module' {
             Mock Test-Path -ModuleName BrowserCleanup { return $true }
             Mock Get-Process -ModuleName BrowserCleanup {
                 [PSCustomObject]@{ Name = 'chrome'; Id = 1234 }
-            } -ParameterFilter { $Name -eq 'chrome' }
+            }
             Mock Stop-Process -ModuleName BrowserCleanup {}
             Mock Start-Sleep -ModuleName BrowserCleanup {}
             Mock Get-ChildItem -ModuleName BrowserCleanup {
@@ -170,9 +171,6 @@ Describe 'BrowserCleanup Module' -Tag 'Unit', 'Module' {
                 )
             }
             Mock Remove-Item -ModuleName BrowserCleanup {}
-
-            # Mock to return null after stop
-            Mock Get-Process -ModuleName BrowserCleanup { return $null } -ParameterFilter { $Name -eq 'chrome' }
 
             $result = Clear-WinOpsBrowserData -Browser Chrome -DataType History -Force -Confirm:$false
 
@@ -195,20 +193,14 @@ Describe 'BrowserCleanup Module' -Tag 'Unit', 'Module' {
         It 'Should use trash when UseTrash is specified' {
             Mock Test-Path -ModuleName BrowserCleanup { return $true }
             Mock Get-Process -ModuleName BrowserCleanup { return $null }
-            Mock Get-ChildItem -ModuleName BrowserCleanup {
-                @(
-                    [PSCustomObject]@{
-                        Name = 'cache.dat'
-                        FullName = 'C:\Browser\cache.dat'
-                        Length = 10MB
-                        PSIsContainer = $false
-                    }
-                )
-            }
+            # The module opens the file to see whether it is locked, so it has to exist
+            Set-Content -Path (Join-Path $TestDrive 'cache.dat') -Value 'data'
+            Mock Get-ChildItem -ModuleName BrowserCleanup { Get-Item (Join-Path $TestDrive 'cache.dat') }
 
             $result = Clear-WinOpsBrowserData -Browser Chrome -DataType Cache -UseTrash -Force -Confirm:$false
 
             Should -Invoke Move-WinOpsToTrash -ModuleName BrowserCleanup
+            Should -Not -Invoke Remove-Item -ModuleName BrowserCleanup
         }
 
         It 'Should clean all data types when DataType is All' {

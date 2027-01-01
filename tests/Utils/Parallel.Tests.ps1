@@ -35,7 +35,7 @@ function Invoke-SlowCleanup {
     [CmdletBinding()]
     param()
 
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds 120
 
     return [PSCustomObject]@{
         ItemsCleaned = 5
@@ -216,8 +216,13 @@ Describe "Invoke-WinOpsParallelModules" {
     }
 
     Context "Timeout handling" -Skip:($PSVersionTable.PSVersion.Major -lt 7) {
+        BeforeAll {
+            # 30 seconds is the shortest timeout the module accepts, so run it once
+            $script:SlowResult = Invoke-WinOpsParallelModules -Modules @('Slow') -ModulePath $script:TestModulePath -TimeoutSeconds 30
+        }
+
         It "Should timeout slow modules" {
-            $result = Invoke-WinOpsParallelModules -Modules @('Slow') -ModulePath $script:TestModulePath -TimeoutSeconds 2
+            $result = $script:SlowResult
 
             $result.SuccessCount | Should -Be 0
             $result.FailureCount | Should -Be 1
@@ -226,11 +231,15 @@ Describe "Invoke-WinOpsParallelModules" {
         }
 
         It "Should set TimedOut flag on timeout" {
-            $result = Invoke-WinOpsParallelModules -Modules @('Slow') -ModulePath $script:TestModulePath -TimeoutSeconds 2
+            $result = $script:SlowResult
 
             $timedOutModule = $result.ModuleResults | Where-Object { $_.TimedOut }
             $timedOutModule | Should -Not -BeNullOrEmpty
             $timedOutModule.Success | Should -Be $false
+        }
+
+        It "Should reject a timeout below 30 seconds" {
+            { Invoke-WinOpsParallelModules -Modules @('Test') -ModulePath $script:TestModulePath -TimeoutSeconds 2 } | Should -Throw
         }
 
         It "Should allow sufficient timeout for fast modules" {

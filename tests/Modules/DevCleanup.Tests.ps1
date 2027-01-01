@@ -8,7 +8,9 @@ BeforeAll {
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName DevCleanup {}
     Mock Move-WinOpsToTrash -ModuleName DevCleanup { return @{ Hash = 'test'; Size = 1024 } }
-    Mock Test-WinOpsPathSafe -ModuleName DevCleanup { return $true }
+    Mock Remove-Item -ModuleName DevCleanup {}
+    # [SafetyLevel] only resolves inside Safety.psm1, so drop the type from mocks
+    Mock Test-WinOpsPathSafe -ModuleName DevCleanup -RemoveParameterType Level { return $true }
 }
 
 Describe 'DevCleanup Module' -Tag 'Unit', 'Module' {
@@ -182,10 +184,14 @@ Describe 'DevCleanup Module' -Tag 'Unit', 'Module' {
                     }
                 )
             }
+            Mock Get-Item -ModuleName DevCleanup {
+                [PSCustomObject]@{ Name = 'cache'; FullName = 'C:\yarn\cache'; PSIsContainer = $true }
+            }
 
             $result = Invoke-WinOpsDevCleanup -Target yarn -UseTrash -Force
 
             Should -Invoke Move-WinOpsToTrash -ModuleName DevCleanup
+            Should -Not -Invoke Remove-Item -ModuleName DevCleanup
         }
 
         It 'Should clean all targets when Target is All' {
@@ -260,7 +266,8 @@ Describe 'DevCleanup Module' -Tag 'Unit', 'Module' {
                 }
             }
 
-            $result = Find-WinOpsNodeModules -Path 'C:\Projects'
+            # Each one is 10 MB, below the 100 MB default threshold
+            $result = Find-WinOpsNodeModules -Path 'C:\Projects' -MinSizeMB 5
 
             $result | Should -Not -BeNullOrEmpty
             $result.Count | Should -Be 2

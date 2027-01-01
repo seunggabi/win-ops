@@ -7,7 +7,15 @@ BeforeAll {
 
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName DockerCleanup {}
-    Mock Test-WinOpsPathSafe -ModuleName DockerCleanup { return $true }
+    # Stand-ins, so that the tests neither need these tools nor ever run them
+    InModuleScope DockerCleanup {
+        function script:docker {}
+        function script:wsl {}
+        function script:diskpart {}
+    }
+
+    # [SafetyLevel] only resolves inside Safety.psm1, so drop the type from mocks
+    Mock Test-WinOpsPathSafe -ModuleName DockerCleanup -RemoveParameterType Level { return $true }
 }
 
 Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
@@ -32,21 +40,21 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             Mock Get-Command -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Name = 'docker'; CommandType = 'Application' }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                '25.0.0'
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 0
+                if ("$args" -like 'version*') { '25.0.0' }
             }
             Mock Test-Path -ModuleName DockerCleanup { return $true }
             Mock Get-Item -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Length = 10GB }
             }
-            $global:LASTEXITCODE = 0
 
             $result = Get-WinOpsDockerInfo
 
             $result | Should -Not -BeNullOrEmpty
             $result.Installed | Should -Be $true
             $result.Running | Should -Be $true
-            $result.Version | Should -Not -BeNullOrEmpty
+            $result.Version | Should -Be '25.0.0'
         }
 
         It 'Should handle Docker not installed' {
@@ -63,14 +71,14 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             Mock Get-Command -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Name = 'docker'; CommandType = 'Application' }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                '25.0.0'
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 0
+                if ("$args" -like 'version*') { '25.0.0' }
             }
             Mock Test-Path -ModuleName DockerCleanup { return $true }
             Mock Get-Item -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Length = 20GB }
             }
-            $global:LASTEXITCODE = 0
 
             $result = Get-WinOpsDockerInfo
 
@@ -85,17 +93,13 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             Mock Get-Command -ModuleName DockerCleanup {
                 [PSCustomObject]@{ Name = 'docker'; CommandType = 'Application' }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                param($Command)
-                if ($Command -like '*version*') {
-                    '25.0.0'
-                    $global:LASTEXITCODE = 0
-                } elseif ($Command -like '*system df*') {
-                    '{"Type":"Images","Total":10,"Active":5,"Size":"1.5GB","Reclaimable":"500MB"}'
-                    $global:LASTEXITCODE = 0
-                } elseif ($Command -like '*prune*') {
-                    'Total reclaimed space: 2GB'
-                    $global:LASTEXITCODE = 0
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 0
+                switch -Wildcard ("$args") {
+                    'version*' { '25.0.0' }
+                    'system df*' { '{"Type":"Images","Total":10,"Active":5,"Size":"1.5GB","Reclaimable":"500MB"}' }
+                    'ps*' { 'abc123 stopped-container' }
+                    '*prune*' { 'Total reclaimed space: 2GB' }
                 }
             }
         }
@@ -105,6 +109,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Resource | Should -Be 'Containers'
+            Should -Invoke docker -ModuleName DockerCleanup -Times 1 -Exactly -ParameterFilter { "$args" -eq 'container prune -f' }
         }
 
         It 'Should clean images' {
@@ -112,6 +117,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Resource | Should -Be 'Images'
+            Should -Invoke docker -ModuleName DockerCleanup -Times 1 -Exactly -ParameterFilter { "$args" -eq 'image prune -f' }
         }
 
         It 'Should clean volumes' {
@@ -119,6 +125,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Resource | Should -Be 'Volumes'
+            Should -Invoke docker -ModuleName DockerCleanup -Times 1 -Exactly -ParameterFilter { "$args" -eq 'volume prune -f' }
         }
 
         It 'Should clean build cache' {
@@ -126,6 +133,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Resource | Should -Be 'BuildCache'
+            Should -Invoke docker -ModuleName DockerCleanup -Times 1 -Exactly -ParameterFilter { "$args" -eq 'builder prune -f' }
         }
 
         It 'Should clean networks' {
@@ -133,6 +141,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Resource | Should -Be 'Networks'
+            Should -Invoke docker -ModuleName DockerCleanup -Times 1 -Exactly -ParameterFilter { "$args" -eq 'network prune -f' }
         }
 
         It 'Should clean all resources' {
@@ -147,6 +156,13 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].Action | Should -Be 'DryRun'
+            Should -Not -Invoke docker -ModuleName DockerCleanup -ParameterFilter { "$args" -like '*prune*' }
+        }
+
+        It 'Should let WhatIf win over Force for <_>' -ForEach 'Containers', 'Volumes', 'All' {
+            $null = Clear-WinOpsDockerResources -ResourceType $_ -Force -WhatIf
+
+            Should -Not -Invoke docker -ModuleName DockerCleanup -ParameterFilter { "$args" -like '*prune*' }
         }
 
         It 'Should throw when Docker is not installed' {
@@ -156,11 +172,13 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
         }
 
         It 'Should throw when Docker is not running' {
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                throw 'Cannot connect to Docker daemon'
+            Mock docker -ModuleName DockerCleanup {
+                $global:LASTEXITCODE = 1
+                'Cannot connect to the Docker daemon'
             }
 
-            { Clear-WinOpsDockerResources -ResourceType Containers -Force } | Should -Throw 'Docker is not running'
+            { Clear-WinOpsDockerResources -ResourceType Containers -Force } | Should -Throw 'Docker is not running*'
+            $global:LASTEXITCODE = 0
         }
     }
 
@@ -180,9 +198,9 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{ Length = 15GB }
                 }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {
-                $global:LASTEXITCODE = 0
-            }
+            Mock wsl -ModuleName DockerCleanup {}
+            Mock diskpart -ModuleName DockerCleanup {}
+            Mock Start-Sleep -ModuleName DockerCleanup {}
             Mock Remove-Item -ModuleName DockerCleanup {}
             Mock Out-File -ModuleName DockerCleanup {}
             $script:firstCall = $true
@@ -191,7 +209,8 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result.Success | Should -Be $true
-            $result.SpaceReclaimedGB | Should -BeGreaterThan 0
+            $result.SpaceReclaimedGB | Should -Be 5
+            Should -Invoke diskpart -ModuleName DockerCleanup -Times 1 -Exactly
         }
 
         It 'Should throw when WSL is not installed' {
@@ -206,7 +225,7 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
             }
             Mock Test-Path -ModuleName DockerCleanup { return $false }
 
-            { Optimize-WinOpsDockerWSL -Confirm:$false } | Should -Throw 'Docker WSL2 virtual disk not found'
+            { Optimize-WinOpsDockerWSL -Confirm:$false } | Should -Throw 'Docker WSL2 virtual disk not found*'
         }
 
         It 'Should show before and after sizes' {
@@ -223,7 +242,9 @@ Describe 'DockerCleanup Module' -Tag 'Unit', 'Module' {
                     [PSCustomObject]@{ Length = 18GB }
                 }
             }
-            Mock Invoke-Expression -ModuleName DockerCleanup {}
+            Mock wsl -ModuleName DockerCleanup {}
+            Mock diskpart -ModuleName DockerCleanup {}
+            Mock Start-Sleep -ModuleName DockerCleanup {}
             Mock Remove-Item -ModuleName DockerCleanup {}
             Mock Out-File -ModuleName DockerCleanup {}
             $script:firstCall = $true

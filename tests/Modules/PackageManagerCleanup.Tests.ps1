@@ -8,6 +8,7 @@ BeforeAll {
     # Mock core dependencies
     Mock Write-WinOpsLog -ModuleName PackageManagerCleanup {}
     Mock Move-WinOpsToTrash -ModuleName PackageManagerCleanup { return @{ Hash = 'test'; Size = 1024 } }
+    Mock Remove-Item -ModuleName PackageManagerCleanup {}
 }
 
 Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
@@ -43,7 +44,7 @@ Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result | Should -Not -BeNullOrEmpty
             $result[0].PackageManager | Should -Not -BeNullOrEmpty
-            $result[0].TotalSize | Should -BeGreaterThan -1
+            $result[0].CacheSize | Should -BeGreaterThan -1
         }
 
         It 'Should return info for specific package manager' {
@@ -82,10 +83,11 @@ Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result = Get-WinOpsPackageManagerInfo -PackageManager Chocolatey
 
-            $result.IsInstalled | Should -Be $true
+            $result.Installed | Should -Be $true
         }
 
         It 'Should include all required properties' {
+            Mock Test-PackageManagerInstalled -ModuleName PackageManagerCleanup { return $true }
             Mock Test-Path -ModuleName PackageManagerCleanup { return $true }
             Mock Get-ChildItem -ModuleName PackageManagerCleanup {
                 @(
@@ -101,8 +103,8 @@ Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
 
             $result.PackageManager | Should -Not -BeNullOrEmpty
             $result.Description | Should -Not -BeNullOrEmpty
-            $result.TotalSize | Should -BeGreaterThan -1
-            $result.TotalSizeMB | Should -BeGreaterThan -1
+            $result.CacheSize | Should -BeGreaterThan -1
+            $result.CacheSizeMB | Should -BeGreaterThan -1
             $result.CachePaths | Should -Not -BeNullOrEmpty
         }
     }
@@ -131,6 +133,7 @@ Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
         }
 
         It 'Should support DryRun mode' {
+            Mock Test-PackageManagerInstalled -ModuleName PackageManagerCleanup { return $true }
             Mock Test-Path -ModuleName PackageManagerCleanup { return $true }
             Mock Get-ChildItem -ModuleName PackageManagerCleanup {
                 @(
@@ -203,42 +206,41 @@ Describe 'PackageManagerCleanup Module' -Tag 'Unit', 'Module' {
 
         It 'Should run DISM component cleanup' {
             Mock -ModuleName PackageManagerCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
-            Mock Start-Process -ModuleName PackageManagerCleanup {
-                [PSCustomObject]@{ ExitCode = 0 }
-            }
+            Mock dism.exe -ModuleName PackageManagerCleanup { $global:LASTEXITCODE = 0 }
 
-            $result = Invoke-WinOpsComponentStoreCleanup -Force -Confirm:$false
+            $result = Invoke-WinOpsComponentStoreCleanup -Confirm:$false
 
             $result | Should -Not -BeNullOrEmpty
             $result.Success | Should -Be $true
+            Should -Invoke dism.exe -ModuleName PackageManagerCleanup -Times 1 -Exactly -ParameterFilter {
+                $args -contains '/StartComponentCleanup' -and $args -notcontains '/ResetBase'
+            }
         }
 
         It 'Should require elevation' {
             Mock -ModuleName PackageManagerCleanup -CommandName 'Test-IsElevated' -MockWith { return $false }
 
-            { Invoke-WinOpsComponentStoreCleanup -Force -Confirm:$false } | Should -Throw 'administrator privileges'
+            { Invoke-WinOpsComponentStoreCleanup -Confirm:$false } | Should -Throw '*administrator privileges*'
         }
 
         It 'Should support ResetBase option' {
             Mock -ModuleName PackageManagerCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
-            Mock Start-Process -ModuleName PackageManagerCleanup {
-                [PSCustomObject]@{ ExitCode = 0 }
-            }
+            Mock dism.exe -ModuleName PackageManagerCleanup { $global:LASTEXITCODE = 0 }
 
-            $result = Invoke-WinOpsComponentStoreCleanup -ResetBase -Force -Confirm:$false
+            $result = Invoke-WinOpsComponentStoreCleanup -ResetBase -Confirm:$false
 
-            Should -Invoke Start-Process -ModuleName PackageManagerCleanup -ParameterFilter {
-                $ArgumentList -like '*ResetBase*'
+            $result.Success | Should -Be $true
+            Should -Invoke dism.exe -ModuleName PackageManagerCleanup -Times 1 -Exactly -ParameterFilter {
+                $args -contains '/ResetBase'
             }
         }
 
         It 'Should handle DISM errors' {
             Mock -ModuleName PackageManagerCleanup -CommandName 'Test-IsElevated' -MockWith { return $true }
-            Mock Start-Process -ModuleName PackageManagerCleanup {
-                [PSCustomObject]@{ ExitCode = 1 }
-            }
+            Mock dism.exe -ModuleName PackageManagerCleanup { $global:LASTEXITCODE = 1 }
 
-            $result = Invoke-WinOpsComponentStoreCleanup -Force -Confirm:$false
+            $result = Invoke-WinOpsComponentStoreCleanup -Confirm:$false
+            $global:LASTEXITCODE = 0
 
             $result.Success | Should -Be $false
         }

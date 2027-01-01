@@ -260,12 +260,14 @@ function Move-WinOpsToTrash {
     }
 
     process {
-        if (-not (Test-Path $Path)) {
+        # Literal paths: "report[1].tmp" is a file name here, not a wildcard that
+        # would match "report1.tmp".
+        if (-not (Test-Path -LiteralPath $Path)) {
             Write-Error "Path not found: $Path"
             return
         }
 
-        $item = Get-Item $Path
+        $item = Get-Item -LiteralPath $Path
         $hash = Get-FileHash256 -Path $item.FullName
 
         try {
@@ -278,7 +280,7 @@ function Move-WinOpsToTrash {
 
             # Handle collision (rare but possible)
             $counter = 1
-            while (Test-Path $trashPath) {
+            while (Test-Path -LiteralPath $trashPath) {
                 $trashName = "$hash-$counter-$($item.Name)"
                 $trashPath = Join-Path $script:TrashRoot $trashName
                 $counter++
@@ -287,14 +289,14 @@ function Move-WinOpsToTrash {
             if ($PSCmdlet.ShouldProcess($item.FullName, "Move to trash")) {
                 # Calculate size
                 $size = if ($item.PSIsContainer) {
-                    (Get-ChildItem -Path $item.FullName -Recurse -File |
+                    (Get-ChildItem -LiteralPath $item.FullName -Recurse -File |
                         Measure-Object -Property Length -Sum).Sum
                 } else {
                     $item.Length
                 }
 
                 # Move to trash
-                Move-Item -Path $item.FullName -Destination $trashPath -Force
+                Move-Item -LiteralPath $item.FullName -Destination $trashPath -Force
 
                 # Update index
                 $index.items[$hash] = @{
